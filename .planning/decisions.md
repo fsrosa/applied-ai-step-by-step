@@ -70,4 +70,5 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
   - `gemini-4-hydrogen` is not used (US$ 1.50/7.50 per 1M, mid-tier).
 - **Wave-2 review answers (orchestrator):** Go changes are committed. OpenRouter key is present; pin slug `google-ai-studio`. Lesson 8 may restore claim C4 ("the backup costs more per request") as a measured claim, since the Gemini backup is pricier at list price; the prose states it as measured, not assumed. Go allowance per month on the $10 plan, per model: deepseek-v4.1-flash $100, kimi-k3.1-pro $60, glm-5.3-flash $60, gpt-6-luna $15, qwen3-embedding-8b $10 (shared allowance, 5-hour window = 20%, weekly = 50%); the lab reads `/v1/usage` before each run and paces judge-heavy lessons (2, 4, 9) into separate windows if needed.
 - **Trace links:** `trace_url` stays null until a public Langfuse exists.
+- **Docker Desktop now has 15.6 GiB / 18 CPUs (2026-11-30):** Docling can run alongside the full stack; `make ocr-up` does not need to stop Langfuse or TEI (keep the stop-fallback only as an option for the VPS).
 - **Docker Desktop memory:** must be ≥ 10 GiB before running the full stack (user action).
