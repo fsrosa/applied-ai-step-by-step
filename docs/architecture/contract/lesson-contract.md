@@ -226,9 +226,9 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 
 ## Replay semantics (normative for `site/`)
 
-1. **Snapshot diff.** On moving from step A to step B, compare scene entities by id: in A only → *exit*; in both with any changed field → *update* (position change → *move*); in B only → *enter*. Links diff the same way by id. Phases run in order: exits → updates/moves → enters → link changes → flows start. Deep-linking or jumping to step N renders N's snapshot directly (no intermediate animation).
+1. **Snapshot diff.** On moving from step A to step B, compare scene entities by id: in A only → *exit*; in both with any changed field → *update* (position change → *move*); in B only → *enter*. Links diff the same way by id. Phases run in order: exits → updates/moves → enters → link changes → flows start. A link whose source or target exits disappears in the exit phase, with its entity. The animated diff is only for **adjacent** steps (next/previous in reading order). A **jump** is any non-adjacent navigation (deep link, picker, skipping steps); it renders the target snapshot directly, with no intermediate animation.
 2. **Flows.** Group flows by `order`, ascending. Flows in a group start together; the next group starts when the slowest flow of the current group finishes. After the last group, pause briefly and loop the whole sequence while the step is visible. `request`/`response`/`event` tokens end with a success marker; `error` tokens end with a failure marker on the last path entity. Speed is a site constant unless `duration_ms` is present.
-3. **Metrics.** One chip per declared metric, in declared order. Values tween from the previous step's value. `delta = value(B) − value(A)` where A is the step immediately before B in reading order (also on deep links). No delta if either value is `null` or B is the first step. Classification: `improved` if (`better=up` and delta > 0) or (`better=down` and delta < 0); `regressed` if the opposite; `unchanged` if delta == 0. Colour comes only from this classification.
+3. **Metrics.** One chip per declared metric, in declared order. Values tween from the currently displayed value (after a jump, whatever the chip showed). `delta = value(B) − value(A)` where A is always the step immediately before B in reading order, wherever the reader came from. No delta if either value is `null` or B is the first step. Classification: `improved` if (`better=up` and delta > 0) or (`better=down` and delta < 0); `regressed` if the opposite; `unchanged` if delta == 0. Colour comes only from this classification.
 4. **Formatting.** `percent`: `value × 100` with `precision` and `%`. `duration_ms`: `< 1000` → `N ms`, else seconds with one decimal. `usd`: `$` + `precision` decimals. `integer`/`decimal`: thousands separators + optional `unit`. `null`: `—`. Precisely, as implemented by `lesson_contract.format_value` and pinned by `contract/fixtures/format-vectors.json`:
    - Round the **decimal representation**, half-up (ties away from zero): take the shortest round-trip decimal string (Python `repr`, JS `String(v)`), shift the decimal point for scaling (percent +2, seconds −3; never a float multiply), then round on the first dropped digit. Not `toFixed`, `Intl.NumberFormat` or Python `round`. So `1150 ms` → `1.2 s`, `2650 ms` → `2.7 s`, `1.005` → `$1.01`, `2.5` at precision 0 → `3`. Reference JS implementation: `contract/scripts/format-reference.mjs`.
    - Every format groups thousands with `,` (`1,234.6 s`, `$1,234.50`, `4,900 tokens`) and pads decimals to the requested count.
@@ -240,16 +240,18 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 ```mermaid
 stateDiagram-v2
     [*] --> Showing: open lesson / deep link (render snapshot directly)
-    Showing --> Exiting: next / prev / jump
-    Exiting --> Updating: entities and links absent from target removed
+    Showing --> Exiting: next / prev (adjacent step)
+    Showing --> Showing: jump (non-adjacent, render snapshot directly)
+    Exiting --> Updating: absent entities removed, with every link touching them
     Updating --> Entering: same-id entities move / relabel / change status
     Entering --> Linking: new entities appear
     Linking --> Flowing: links added, restyled, removed
     Flowing --> Flowing: play flow groups by ascending order, then loop
-    Flowing --> Exiting: next / prev / jump
+    Flowing --> Exiting: next / prev (adjacent step)
+    Flowing --> Showing: jump (non-adjacent)
     note right of Showing
-        Metric chips tween from previous step;
-        delta vs immediately preceding step,
+        Metric chips tween from the displayed value;
+        delta always vs the step just before (N-1),
         coloured by metric direction (better up/down)
     end note
 ```
