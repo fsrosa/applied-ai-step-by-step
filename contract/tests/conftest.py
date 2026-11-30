@@ -174,6 +174,7 @@ def minimal_lesson_data() -> Data:
                     "license": "Apache-2.0",
                     "subset": None,
                     "sample_size": 200,
+                    "revision": None,
                 }
             ],
             "notes": None,

@@ -1934,7 +1934,8 @@
         "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard",
         "license": "Apache-2.0",
         "subset": "simple + multiple (sampled)",
-        "sample_size": 200
+        "sample_size": 200,
+        "revision": "61fc0608cfd831fcfbbaa676ebdfef0ed963eeda"
       }
     ],
     "notes": "PLACEHOLDER numbers for site development; not measured. Step 6 pads each request with distractor function schemas drawn from other BFCL samples to reach 48 tools. Costs use the gateway price table at run time."

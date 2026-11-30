@@ -178,8 +178,16 @@ class Step(ContractModel):
 
 
 class ModelRef(ContractModel):
-    role: str
-    name: str
+    """A model used in the run: what it did (role) and which upstream model served it (name)."""
+
+    role: str = Field(
+        description="What the model did in the lesson, e.g. generator, judge, embedder, reranker."
+        " This is the role the lab maps to a gateway alias; the alias itself is not recorded.",
+    )
+    name: str = Field(
+        description="Upstream model id resolved by the LiteLLM gateway (e.g. gpt-6-luna),"
+        " not the gateway alias (e.g. chat-small), which is infra-internal and can be remapped.",
+    )
 
 
 class DatasetRef(ContractModel):
@@ -188,6 +196,10 @@ class DatasetRef(ContractModel):
     license: str
     subset: str | None = None
     sample_size: int | None = None
+    revision: str | None = Field(
+        default=None,
+        description="Pinned dataset revision (e.g. Hugging Face commit sha) the run used.",
+    )
 
 
 class Provenance(ContractModel):

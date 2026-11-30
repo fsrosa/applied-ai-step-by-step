@@ -100,12 +100,25 @@ export interface Provenance {
 export interface DatasetRef {
   license: string;
   name: string;
+  /**
+   * Pinned dataset revision (e.g. Hugging Face commit sha) the run used.
+   */
+  revision: string | null;
   sample_size: number | null;
   subset: string | null;
   url: string;
 }
+/**
+ * A model used in the run: what it did (role) and which upstream model served it (name).
+ */
 export interface ModelRef {
+  /**
+   * Upstream model id resolved by the LiteLLM gateway (e.g. gpt-6-luna), not the gateway alias (e.g. chat-small), which is infra-internal and can be remapped.
+   */
   name: string;
+  /**
+   * What the model did in the lesson, e.g. generator, judge, embedder, reranker. This is the role the lab maps to a gateway alias; the alias itself is not recorded.
+   */
   role: string;
 }
 export interface Step {
