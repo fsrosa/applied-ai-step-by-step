@@ -6,7 +6,7 @@ Self-hosted services for the lab, on Docker Compose: Langfuse v4 (web, worker, P
 
 - Docker with Compose ≥ v2.20 (`--wait`). Docker Desktop memory: **≥ 10 GiB recommended**. The stack measured 5.5 GiB steady (table below), and it does run on the 7.75 GiB default, with about 2 GiB headroom.
 - `uv` (the toolkit runs on Python 3.12 via `uv run --no-project`, stdlib only).
-- `cp .env.example .env`. The defaults work locally. `OPENCODE_API_KEY` may stay empty: everything starts, and the smoke test skips the LLM checks.
+- `cp .env.example .env`. The defaults work locally. `OPENCODE_API_KEY` and `OPENROUTER_API_KEY` may stay empty: everything starts, and the smoke test (and `lab doctor`) skip the checks of the provider without a key.
 
 ## Commands
 
@@ -37,36 +37,40 @@ Langfuse's Postgres, ClickHouse and Redis and the LiteLLM cache publish no host 
 
 ## Gateway aliases
 
-Model ids live in `infra/litellm/config.yaml` only (binding table: `.planning/decisions.md`). The upstream is **OpenCode Go** (`OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1`). Prices in `model_info` are the Go **list** prices from `GET https://opencode.ai/inference/go/v1/models`, captured on 2026-11-30, and must equal `lab/config/pricing.toml`.
+Model ids live in `infra/litellm/config.yaml` only (binding table: `.planning/decisions.md`). Two upstreams: **OpenCode Go** (`OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1`) and **OpenRouter** (`OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`, Gemini through the account's Google BYOK). Prices in `model_info` are **list** prices from `GET https://opencode.ai/inference/go/v1/models` and `GET https://openrouter.ai/api/v1/models`, captured on 2026-11-30, and must equal `lab/config/pricing.toml`. BYOK calls report `usage.cost: 0` from OpenRouter, but the gateway and the lab still price them at list.
 
 | Alias | Upstream | Input / cached / output, USD per 1M tokens | Notes |
 |---|---|---|---|
 | `chat-small` | `deepseek-v4.1-flash` | 0.15 / 0.003 / 0.60 | default generator. Go bills 2× on weekdays 01–04 and 06–10 UTC |
-| `chat-small-backup` | `glm-5.3-flash` | 0.15 / 0.03 / 0.50 | lesson-8 fallback target |
+| `chat-small-backup` | OpenRouter `google/gemini-3.1-flash-lite` | 0.25 / 0.025 / 1.50 | lesson-8 fallback target: a different provider and family |
+| `chat-alt` | OpenRouter `google/gemini-3.1-flash-lite` | 0.25 / 0.025 / 1.50 | different family for comparisons (`generator_alt` role) |
 | `chat-large` | `kimi-k3.1-pro` | 2.00 / 0.20 / 10.00 | agents, supervisor, capstone |
 | `chat-large-backup` | `gpt-6-luna` | 0.10 / 0.01 / 0.50 | manual remap target (no router fallback) |
 | `judge` | `gpt-6-luna` | 0.10 / 0.01 / 0.50 | LLM-as-judge. Above 272K prompt tokens Go charges 0.20 / 0.02 / 0.75 |
 | `embed` | `qwen3-embedding-8b` | 0.01 input | always 1024 dims (gateway sets `dimensions: 1024`) |
 | `rerank` | TEI `BAAI/bge-reranker-base` | 0 | `POST /v1/rerank {"model":"rerank","query","documents"}` returns `results[].{index,relevance_score}` |
-| `chat-resilient` | `deepseek-v4.1-flash` → `chat-small-backup` | lesson 8 only |
-| `demo-broken-primary` | unreachable primary → `chat-small-backup` | lesson 8 only |
+| `chat-resilient` | `deepseek-v4.1-flash` → `chat-small-backup` | 0.15 / 0.003 / 0.60 | lesson 8 only. OpenCode → OpenRouter fallback |
+| `demo-broken-primary` | unreachable primary → `chat-small-backup` | 0.15 / 0.003 / 0.60 | lesson 8 only |
 
-`/model/info` reports `litellm_params.model` with the provider prefix (`openai/deepseek-v4.1-flash`, `huggingface/BAAI/bge-reranker-base`): strip the first path segment to get the upstream id. On a fallback, the response body's `model` is the upstream id of the model that actually served (e.g. `glm-5.3-flash`).
+`/model/info` reports `litellm_params.model` with the provider prefix (`openai/deepseek-v4.1-flash`, `huggingface/BAAI/bge-reranker-base`): strip the first path segment to get the upstream id. To learn which model **served** a call, read the `x-litellm-model-name` response header (`openrouter/google/gemini-3.1-flash-lite` after a fallback) and strip the provider prefix. The body's `model` is not reliable: streamed chunks echo the alias that served (`chat-small-backup`), not the upstream id.
 
-Gateway behaviour the lab relies on (verified against v1.111.1 and OpenCode Go, spike V8):
+Gateway behaviour the lab relies on (verified against v1.111.1, OpenCode Go in spike V8 and OpenRouter in spike V10):
+
+- **OpenRouter aliases** (`chat-small-backup`, `chat-alt`) pin `provider: {only: [google-ai-studio], allow_fallbacks: false}` (sent via `extra_body`), send `HTTP-Referer: https://github.com/fsrosa/applied-ai-step-by-step` and `X-Title: Applied AI, Step by Step`, and default to `reasoning_effort: none`. A client `reasoning_effort` overrides it (`low` gave 122 reasoning tokens on a one-word answer). Non-streamed responses carry `provider: "Google AI Studio"` and `usage.{is_byok: true, cost: 0, cost_details.upstream_inference_cost}`. The last of these equals the list cost, and so does `x-litellm-response-cost`. Streamed chunks carry no `provider`. `x-opencode-session` is not forwarded to OpenRouter.
+- **Google AI Studio returns intermittent HTTP 503 "high demand"** (about 1 in 4 calls in the orchestrator's check; none in this spike). The gateway does not retry (`num_retries: 0`): the lab's transport retry handles 503, as it does every 429/5xx and an `error` event inside a stream. The smoke's OpenRouter checks retry up to 3 times. Single calls sometimes took 25–30 s under load.
 
 - **`x-opencode-session` is mandatory.** Go rejects a request without it: HTTP 400 `MissingSessionID` (checked before the API key). Send one stable value per conversation or sample. The gateway forwards client `x-*` headers upstream for every OpenCode alias (`model_group_settings.forward_client_headers_to_llm_api`). The OpenAI SDK's `x-stainless-*` headers are not forwarded, and neither is `traceparent` (it stays at the gateway for Langfuse).
 - **User agent:** the gateway sends `User-Agent: applied-ai-lab/0.1` to Go on every call (Cloudflare blocks generic library UAs). Clients cannot change it.
 - **Reasoning off by default:** chat aliases send `reasoning_effort: none`, so `completion_tokens_details.reasoning_tokens` is 0. A request that sets `reasoning_effort` itself overrides it.
 - **Embeddings are always 1024 dims.** The `embed` deployment sets `dimensions: 1024` (plus `allowed_openai_params: [dimensions]`, without which LiteLLM rejects `dimensions` for non `text-embedding-3` models). A client may also send `dimensions: 1024`; other values are passed through to Go.
 - **Cost:** `x-litellm-response-cost` equals Go's own `usage.opencode.list_cost` (checked on every alias). Non-streamed responses also carry `usage.opencode.{billing_source, list_cost, allowance, tokens}`. `allowance` is what Go deducts from the subscription, and it is **not** proportional to list cost: measured `allowance / list_cost` was 0.6 for deepseek, 1.0 for glm and kimi, and 4.0 for gpt-6-luna. Streamed responses carry `usage` (with a LiteLLM `cost` field) but no `usage.opencode`.
-- **Capabilities (V8, all four chat aliases):** streaming with `stream_options.include_usage`, `response_format` `json_schema` strict, streamed tool calls (`tool_choice: required`) and `seed` all work.
+- **Capabilities (V8 on the four OpenCode chat aliases, V10 on `chat-alt`):** streaming with `stream_options.include_usage`, `response_format` `json_schema` strict, streamed tool calls (`tool_choice: required`) and `seed` all work.
 
 - **No gateway retries** (`num_retries: 0`) and **no fallbacks on lesson aliases**: `chat-small` fails honestly instead of being served by another model.
 - **Response headers:** `x-litellm-model-group` (the alias that served), `x-litellm-attempted-fallbacks`, `x-litellm-attempted-retries`, `x-litellm-response-cost` (USD), and `x-litellm-cache-key` (present **only** on cache hits).
 - **Cache is opt-in per request:** add `"cache": {"use-cache": true}` to the body. Requests without it never read or write the cache.
 - **Tracing:** `langfuse_otel` exports one GENERATION per call (rerank included), with the `x-langfuse-ingestion-version: 4` header. An inbound W3C `traceparent` header is honoured, so the gateway span lands in the caller's trace.
-- With an empty `OPENCODE_API_KEY`, chat/embedding calls return HTTP 500 (`AuthenticationError ... api_key client option must be set`). With a wrong key they return 401 (`OpenAIException - Invalid credential`); without `x-opencode-session` Go answers 400 `MissingSessionID` first. A wrong master key returns **400 `No connected db.`** (LiteLLM runs without a database), not 401.
+- With an empty `OPENCODE_API_KEY`, chat/embedding calls return HTTP 500 (`AuthenticationError ... api_key client option must be set`). With a wrong key they return 401 (`OpenAIException - Invalid credential`); without `x-opencode-session` Go answers 400 `MissingSessionID` first. With an empty `OPENROUTER_API_KEY` the gateway still starts and stays healthy; OpenRouter aliases answer 401 (`OpenrouterException ... No cookie auth credentials found`). A wrong master key returns **400 `No connected db.`** (LiteLLM runs without a database), not 401.
 
 ## Langfuse v4 API notes
 
@@ -76,7 +80,7 @@ Gateway behaviour the lab relies on (verified against v1.111.1 and OpenCode Go, 
 
 ## Lesson-8 knobs
 
-- `LITELLM_DEMO_PRIMARY_API_BASE=http://127.0.0.1:9/v1` (default): connection refused, instant fallback to `chat-small-backup`.
+- `LITELLM_DEMO_PRIMARY_API_BASE=http://127.0.0.1:9/v1` (default): connection refused, instant fallback to `chat-small-backup` (Gemini via OpenRouter, so the fallback needs `OPENROUTER_API_KEY`).
 - Set it to `https://opencode.ai/inference/go/openai/v1` to repair the primary (0 fallbacks). `http://192.0.2.1/v1` gives the timeout variant (5 s, then fallback). Run `make infra-up` after changing it.
 - Guardrails: reserved mount `infra/litellm/guardrails/` → `/app/guardrails` (the lesson-8 plan adds the config).
 

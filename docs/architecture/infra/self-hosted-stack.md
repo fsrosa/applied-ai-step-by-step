@@ -18,12 +18,14 @@ flowchart LR
     end
   end
   OC[("OpenCode Go, opencode.ai/inference/go/openai/v1")]
+  OR[("OpenRouter, openrouter.ai/api/v1 - Gemini via Google BYOK")]
   LESSONS[lessons/*.json - committed]
   SITE[site - static on Vercel]
   READER((Reader))
 
   LAB -->|chat, embed, rerank| GW
   GW -->|chat + embeddings| OC
+  GW -->|chat-alt, chat-small-backup| OR
   GW -->|rerank| RR
   GW -.->|OTel spans| LF
   LAB -.->|SDK traces| LF
@@ -129,7 +131,7 @@ Rerank follows the same path, with `TEI` in place of OpenCode and no cache unles
 ```mermaid
 flowchart LR
   A[request model=demo-broken-primary] --> P{primary upstream reachable?}
-  P -- no, default: LITELLM_DEMO_PRIMARY_API_BASE = 127.0.0.1:9 --> F[fallback to chat-small-backup]
+  P -- no, default: LITELLM_DEMO_PRIMARY_API_BASE = 127.0.0.1:9 --> F[fallback to chat-small-backup, Gemini via OpenRouter]
   P -- yes, repaired: base = OpenCode --> S[served by primary]
   F --> R[200 + attempted_fallbacks >= 1]
   S --> R2[200 + attempted_fallbacks = 0]
@@ -139,7 +141,7 @@ flowchart LR
   E -- no --> OK[served by chat-small]
 ```
 
-- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `glm-5.3-flash`). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
+- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `google/gemini-3.1-flash-lite` on OpenRouter, a cross-provider fallback). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
 - A timeout variant of the demo uses the same knob with a non-routable TEST-NET address, so the 5 s timeout fires before the fallback.
 - The cache is `default_off`: only requests with `{"cache": {"use-cache": true}}` read or write it.
 - Guardrails: the lesson 8 plan adds them with `default_on: false`; infra only reserves the config mount.

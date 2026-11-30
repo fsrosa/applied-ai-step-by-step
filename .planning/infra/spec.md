@@ -428,3 +428,12 @@ This supersedes the Zen-era text above (base URL, `muse-wonder-1.0`, `bge-m3`, Z
 2. `model_info` and `lab/config/pricing.toml` hold Go **list** prices from `GET /inference/go/v1/models`. LiteLLM's response cost equals Go's `usage.opencode.list_cost`.
 3. Every OpenCode deployment sends `User-Agent: applied-ai-lab/0.1` and defaults to `reasoning_effort: none`.
 4. **`x-opencode-session` is required by Go** (400 `MissingSessionID` without it). The gateway forwards the client's header (`forward_client_headers_to_llm_api`). The smoke sends one per run, and `classify_http_failure` names the header. **The lab must send it on every chat and embedding call.**
+
+### 9.2 OpenRouter as second provider (2026-11-30)
+
+Binding source: the `.planning/decisions.md` bullet "OpenRouter as second provider". Outcomes are in todo.md V10.
+
+1. `chat-small-backup` and the new `chat-alt` alias are `openrouter/google/gemini-3.1-flash-lite`. `glm-5.3-flash` is dropped: only the lesson-8 plan named it, and only as the resolved upstream of `chat-small-backup`. Lesson 8's fallback is now OpenCode → OpenRouter.
+2. OpenRouter deployments pin `provider.only = [google-ai-studio]` with `allow_fallbacks: false` (via `extra_body`), send `HTTP-Referer` and `X-Title`, and default to `reasoning_effort: none`. They are priced at OpenRouter list prices although BYOK reports `cost: 0`.
+3. Smoke checks are gated per provider key (`CheckSpec.requires_keys`). New checks: `alt.chat` (pinned provider, reasoning 0), `alt.json_schema` and `alt.tool_call`. `llm.fallback_demo` now needs only `OPENROUTER_API_KEY`. OpenRouter checks retry 429/5xx up to 3 times.
+4. Lab: `AliasConfig.provider` (`opencode` | `openrouter`), `Env.openrouter_api_key`, and `lab doctor` reports `openrouter key` and skips probes whose provider key is empty. The `generator_alt` role now points at `chat-alt`.

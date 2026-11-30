@@ -44,6 +44,22 @@
     - **Go usage windows:** 0% rolling / weekly / monthly before and after (the endpoint reports whole percents). Spend by `list_cost`: about $0.001 for V8 + smoke + fixture captures.
     - Smoke with the key: `make infra-smoke` 22/22 pass (chat, 1024-dim embed, trace in Langfuse with cost, cache opt-in, real fallback to `glm-5.3-flash`).
 
+- [x] V10. OpenRouter as second provider (decisions.md "OpenRouter as second provider"): `chat-small-backup` and `chat-alt` = `openrouter/google/gemini-3.1-flash-lite`, pinned to Google AI Studio (BYOK), reasoning off, attribution headers, list prices; the gateway and smoke survive an empty `OPENROUTER_API_KEY`.
+  - **Outcome (2026-11-30):**
+
+    | Alias (upstream) | Provider served | Stream + usage | json_schema strict | Tool call (streamed / non-streamed) | seed | Reasoning tokens | Cost header |
+    |---|---|---|---|---|---|---|---|
+    | `chat-alt` (gemini-3.1-flash-lite) | Google AI Studio, `is_byok: true` | pass | schema-valid against a conflicting prompt | pass / pass | accepted | 0 (client `low`: 122) | list price (4.75e-6), OpenRouter `usage.cost` 0 |
+    | `chat-small-backup` (same) | Google AI Studio | covered by `chat-alt` (same deployment params) | | | | | |
+    | `demo-broken-primary` -> `chat-small-backup` | Google AI Studio | streamed fallback ok | | | | | `x-litellm-attempted-fallbacks: 1` |
+
+    - **Parameters:** `extra_body: {provider: {only: [google-ai-studio], allow_fallbacks: false}}` in `litellm_params` reaches the upstream body (a top-level `provider:` key works too; echo-verified). `reasoning_effort: none` is sent as OpenRouter's top-level `reasoning_effort`, and it is honoured (0 vs 122 reasoning tokens with a client `low`). `extra_headers` replaces LiteLLM's default `HTTP-Referer: https://litellm.ai` / `X-Title: liteLLM`. `x-opencode-session` is not forwarded to OpenRouter (not in `forward_client_headers_to_llm_api`).
+    - **Cost:** LiteLLM's openrouter provider copies OpenRouter's `usage.cost` into hidden params, yet `x-litellm-response-cost` came out at our `model_info` list price, equal to `usage.cost_details.upstream_inference_cost`.
+    - **Served model:** streamed chunks echo the alias (`chat-small-backup`) as `model`, also after a fallback. Only `x-litellm-model-name` names the upstream. The lab must read the header (lab-extensions EXT-3).
+    - **Empty key:** LiteLLM starts healthy; OpenRouter aliases answer 401 `OpenrouterException ... No cookie auth credentials found` (classified as "OpenRouter rejected OPENROUTER_API_KEY"). The smoke skips `alt.*` and `llm.fallback_demo` (exit 0); `lab doctor` reports `openrouter key: skip` and `--probe` skips `chat-alt`.
+    - **503 "high demand":** none observed in about 12 calls. Smoke OpenRouter checks retry 429/5xx up to 3 times; the lab already treats HTTP 503 and in-stream `error` events as `TransportError` (regression tests added). Latency under load: single calls of 25–30 s.
+    - **Smoke with both keys:** 25/25 pass. **Spend:** OpenRouter credits $0; BYOK usage +$0.00029 (billed by Google, list-equivalent), mostly the deliberate reasoning-on check; Go 0% on every window.
+
 ## Implementation Steps (Inside-Out)
 - [x] 1. **Layer 1 derivers + unit tests** (`infra/tools/derivers.py`, `infra/tests/test_derivers.py`): `parse_dotenv`, `validate_env` (local + vps), `plan_checks`, `classify_http_failure`, `make_traceparent`, `rerank_order_ok`, `cache_hit_observed`, `fallback_observed`, `summarize`, `expected_aliases`. Tests as listed in spec §4.1. `make infra-test` green.
 - [x] 2. **Layer 2 runner + tests** (`infra/tools/runner.py`, `infra/tests/test_runner.py`): ordered execution, dependency skip, `poll` with an injected clock, exception → `fail`.
