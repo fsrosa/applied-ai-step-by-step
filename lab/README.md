@@ -106,11 +106,27 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    - `ctx.chat_model("generator")`, a LangChain chat model with `bind_tools` and
      `with_structured_output`, usable inside LangGraph
    - `ctx.embedder.embed(texts)` and `ctx.reranker.rerank(query, docs, top_n)`
-   - `ctx.tools.record(name)`, or pass `ctx.tools.langchain_callback()` as a callback
+   - `ctx.tools.record(name)`, `async with ctx.tools.timed(name)`, or pass
+     `ctx.tools.langchain_callback()` as a callback. Each tool run is counted and timed as
+     stage `tool`; a tool whose `metadata` has `lab_stage` (lesson 7's handoffs) uses that
+     stage name instead
+   - `async with ctx.stage("retrieval"):` times a pipeline stage into the record's
+     `stages` (rate-limit waits excluded) and opens a child span; gateway calls inside it
+     nest under that span in Langfuse. Aggregate with
+     `aggregate.stage_latency_p("retrieval", 50)` (per sample) or `pooled=True` (per
+     occurrence)
+   - `async with ctx.unmeasured():` for an in-variant judge (Ragas). Its time is excluded
+     from `wall_ms`, its spend is still ledgered as `judge`. Only the `judge` role may call
+     inside, and it must be the variant's last step: a measured call inside or after it
+     stops the run with a configuration error
    - `ctx.supports(role, "supports_json_schema_strict")`, which reads the alias flags in `models.toml`
 
    All of these are timed, priced, retried (retry time is excluded from latency), traced and
-   ledgered for you. Chat aliases are declared `reasoning = "off"` in `models.toml` (the
+   ledgered for you. For the estimate, `FnVariant(estimate_fn=...)` returns
+   `CallEstimate(prompt_tokens, completion_tokens, role, cached_prompt_tokens=...)` per call;
+   claim cached tokens only up to the share a probe run measured (`lab estimate` warns
+   otherwise). `LessonModule.prepare_estimate` adds what `prepare` spends as line `prepare`.
+   Chat aliases are declared `reasoning = "off"` in `models.toml` (the
    gateway turns reasoning off); `lab doctor --probe` fails an alias that still returns
    reasoning tokens, and `lab report` warns about any. The roles are `generator`, `generator_alt`, `generator_large`, `judge`,
    `embedder` and `reranker`. `lab/config/models.toml` maps them to gateway aliases. Bump
@@ -123,6 +139,9 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    for example `parse_failure_rate` with `rate("parsed", equals=False)`, `success_rate` with
    `rate("correct")`, `latency_p50` with `latency_p(50)`, `tokens_per_request`, or
    `cost_per_1k`. Their order is the order of the chips on the site.
+   **Slices:** `LessonModule.slices=[Slice(id, parent, strata)]` exports a variant's records
+   restricted to some strata as a result of its own, without new calls. Steps can be
+   measured on a slice id like on a variant; export verifies it the same way.
 6. **build_lesson(results) -> Lesson.** This is pure. Spread
    `**lab.authoring.step_fields(results, "<variant>")` into each measured step to fill
    `metrics`, `measurement` and `trace_url`. Steps without a measurement use
@@ -141,6 +160,13 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    **Selection rule:** `prepare` receives only the selected samples, but `artifacts` is keyed
    by lesson, `prepare_version` and dataset revision, not by selection. Anything cached there
    must be built from the full pinned files (`files`), never from `samples`.
+   `lifespan(pctx, prepared)` is an async context manager for run-long resources (a
+   LangGraph checkpointer pool, MCP sessions): the runner enters it after `prepare` and
+   closes it however the run ends, and the variants get what it yields as `resources`.
+   `pctx.vector_store(name, dim, exact=True)` makes a pgvector store without an HNSW index:
+   use it whenever a search asks for more than 40 rows or filters with `where` (an HNSW
+   search returns at most 40 rows and filters after the scan; a non-exact store refuses
+   `k > 40`). In-memory stores are always exact. Bump `prepare_version` when you change it.
    `fake_responder` makes `--fake` previews useful. `reference_date` pins `ctx.today`.
 9. **Register** the module in `lab/src/lab/lessons/__init__.py` under `REGISTRY`. A test
    checks that `REGISTRY` stays a subset of the catalog.
