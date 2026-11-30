@@ -189,6 +189,12 @@ def test_upstream_401_blames_the_opencode_key() -> None:
     assert classify_http_failure("litellm", 401, body).message == "OpenCode rejected OPENCODE_API_KEY."
 
 
+def test_missing_session_header_names_x_opencode_session() -> None:
+    body = CAPTURES["missing_session_error_body"]
+    d = classify_http_failure("litellm", 400, body)
+    assert "x-opencode-session" in d.message and "forward_client_headers_to_llm_api" in d.fix
+
+
 def test_wrong_master_key_blames_the_master_key_not_opencode() -> None:
     body = CAPTURES["master_key_error_body"]
     assert "LITELLM_MASTER_KEY" in classify_http_failure("litellm", 400, body).message

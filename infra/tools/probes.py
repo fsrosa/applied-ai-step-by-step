@@ -137,6 +137,8 @@ class LiveProbes:
         self.lf_auth = {"Authorization": f"Basic {token}"}
         self.chat_trace_id: str | None = None
         self.rerank_trace_id: str | None = None
+        # OpenCode Go asks for a stable session id per conversation; one per smoke run.
+        self.llm_headers = {**self.gw_auth, "x-opencode-session": f"{fx.SMOKE_TAG}-{os.urandom(6).hex()}"}
 
     def run_check(self, check_id: str) -> tuple[Status, str]:
         method: Callable[[], tuple[Status, str]] = getattr(self, check_id.replace(".", "_"))
@@ -337,7 +339,7 @@ class LiveProbes:
     ) -> HttpResponse:
         body = {"model": model, "messages": messages or fx.CHAT_MESSAGES, **fx.CHAT_PARAMS, **(extra or {})}
         return http(
-            "POST", f"{self.litellm}/v1/chat/completions", {**self.gw_auth, **(headers or {})}, body, timeout=90
+            "POST", f"{self.litellm}/v1/chat/completions", {**self.llm_headers, **(headers or {})}, body, timeout=90
         )
 
     def llm_chat(self) -> tuple[Status, str]:
@@ -347,15 +349,20 @@ class LiveProbes:
             return _fail("litellm", r)
         data = r.json()
         content = (data["choices"][0]["message"].get("content") or "").strip()
-        tokens = data.get("usage", {}).get("total_tokens", 0)
+        usage = data.get("usage", {})
+        tokens = usage.get("total_tokens", 0)
         cost = float(r.headers.get("x-litellm-response-cost") or 0)
         if not content or tokens <= 0 or cost <= 0:
             return "fail", f"content={content!r} tokens={tokens} cost={cost}"
-        return "pass", f"{data.get('model')}: {content!r}, {tokens} tokens, ${cost:.8f}, {r.elapsed_s * 1000:.0f} ms"
+        list_cost = (usage.get("opencode") or {}).get("list_cost")
+        return "pass", (
+            f"{data.get('model')}: {content!r}, {tokens} tokens, ${cost:.8f} (Go list_cost {list_cost}),"
+            f" {r.elapsed_s * 1000:.0f} ms"
+        )
 
     def llm_embed(self) -> tuple[Status, str]:
         body = {"model": "embed", "input": fx.EMBED_INPUTS}
-        r = http("POST", f"{self.litellm}/v1/embeddings", self.gw_auth, body, timeout=60)
+        r = http("POST", f"{self.litellm}/v1/embeddings", self.llm_headers, body, timeout=60)
         if r.status != 200:
             return _fail("litellm", r)
         vectors = [d["embedding"] for d in r.json()["data"]]

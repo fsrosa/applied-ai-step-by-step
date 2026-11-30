@@ -293,6 +293,13 @@ def classify_http_failure(service: str, status: int | None, body: str) -> Diagno
                 "LiteLLM rejected LITELLM_MASTER_KEY.",
                 "use the LITELLM_MASTER_KEY the gateway started with (make infra-up)",
             )
+        # OpenCode Go checks the session header before the key (spike V8).
+        if "missingsessionid" in text or "missing x-opencode-session" in text:
+            return Diagnosis(
+                "OpenCode Go rejected a request without an x-opencode-session header.",
+                "send x-opencode-session on every call; the alias must be listed in "
+                "forward_client_headers_to_llm_api in infra/litellm/config.yaml",
+            )
         if status == 401 or "authenticationerror" in text:
             return Diagnosis(
                 "OpenCode rejected OPENCODE_API_KEY.", "check the key in the OpenCode Console, then run `make infra-up`"
