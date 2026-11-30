@@ -84,7 +84,11 @@ export interface SiteContent {
 }
 
 /** Lesson files win over fixtures with the same id; fixtures only exist in preview. */
-export function buildSiteContent(sources: LoadedSources, mode: ContentMode, noindexOverride: string | undefined): SiteContent {
+export function buildSiteContent(
+  sources: LoadedSources,
+  mode: ContentMode,
+  noindexOverride: string | undefined,
+): SiteContent {
   const lessonsById = new Map<string, ResolvedLesson>();
   if (mode === "preview") {
     for (const [id, lesson] of sources.fixtures) lessonsById.set(id, { lesson, source: "fixture" });

@@ -23,7 +23,13 @@ export const wire = (source: string, target: string, extra: Partial<Link> = {}):
   ...extra,
 });
 
-export const token = (id: string, path: string[], order: number, kind: FlowKind = "request", extra: Partial<Flow> = {}): Flow => ({
+export const token = (
+  id: string,
+  path: string[],
+  order: number,
+  kind: FlowKind = "request",
+  extra: Partial<Flow> = {},
+): Flow => ({
   id,
   path,
   kind,
@@ -38,9 +44,17 @@ export const pill = (text: string, tone: Badge["tone"]): Badge => ({ text, tone 
 
 export const box = (id: string, label: string, members: string[]): Group => ({ id, label, members });
 
-export const snapshot = (parts: Partial<Scene>): Scene => ({ entities: [], links: [], flows: [], groups: [], ...parts });
+export const snapshot = (parts: Partial<Scene>): Scene => ({
+  entities: [],
+  links: [],
+  flows: [],
+  groups: [],
+  ...parts,
+});
 
-export const stepOf = (base: Omit<Step, "callout" | "changes" | "code" | "in_production" | "trace_url"> & Partial<Step>): Step => ({
+export const stepOf = (
+  base: Omit<Step, "callout" | "changes" | "code" | "in_production" | "trace_url"> & Partial<Step>,
+): Step => ({
   callout: null,
   changes: [],
   code: null,

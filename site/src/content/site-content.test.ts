@@ -3,7 +3,14 @@ import markdownVectors from "../../../contract/fixtures/markdown-vectors.json";
 import { exampleLesson, movesAndExitsLesson, v1Catalog } from "../domain/__fixtures__/builders";
 import { gatewayFallbackFixture } from "../dev/fixtures/gateway-fallback";
 import { kitchenSink } from "../dev/kitchen-sink";
-import { buildSiteContent, ContentError, isLessonFixturePath, lessonPageModel, loadSources, type RawSources } from "./site-content";
+import {
+  buildSiteContent,
+  ContentError,
+  isLessonFixturePath,
+  lessonPageModel,
+  loadSources,
+  type RawSources,
+} from "./site-content";
 
 const LESSONS = "../../../lessons";
 const FIXTURES = "../../../contract/fixtures";
@@ -34,9 +41,9 @@ describe("content sources", () => {
 
   it("an unknown schema version fails the build", () => {
     const bad = { ...exampleLesson, schema_version: 2 };
-    expect(() => loadSources(raw({ lessonFiles: { [`${LESSONS}/catalog.json`]: v1Catalog, [`${LESSONS}/x.json`]: bad } }))).toThrow(
-      /schema_version/,
-    );
+    expect(() =>
+      loadSources(raw({ lessonFiles: { [`${LESSONS}/catalog.json`]: v1Catalog, [`${LESSONS}/x.json`]: bad } })),
+    ).toThrow(/schema_version/);
     expect(() => loadSources(raw({ lessonFiles: { [`${LESSONS}/catalog.json`]: null } }))).toThrow(ContentError);
   });
 
@@ -64,7 +71,14 @@ describe("site content", () => {
   it("a lesson file wins over a fixture with the same id", () => {
     const file = { ...movesAndExitsLesson(), id: "structured-outputs-tool-calling", title: "From the lab" };
     const content = buildSiteContent(
-      loadSources(raw({ lessonFiles: { [`${LESSONS}/catalog.json`]: v1Catalog, [`${LESSONS}/structured-outputs-tool-calling.json`]: file } })),
+      loadSources(
+        raw({
+          lessonFiles: {
+            [`${LESSONS}/catalog.json`]: v1Catalog,
+            [`${LESSONS}/structured-outputs-tool-calling.json`]: file,
+          },
+        }),
+      ),
       "preview",
       undefined,
     );

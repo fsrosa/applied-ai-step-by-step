@@ -132,7 +132,9 @@ export const gatewayFallbackFixture: Lesson = {
           "model_list:\n  - model_name: chat\n    litellm_params: { model: provider-a/model }\n  - model_name: chat-backup\n    litellm_params: { model: provider-b/model }\nrouter_settings:\n  fallbacks: [{ chat: [chat-backup] }]",
         caption: "Gateway fallback configuration",
       },
-      in_production: ["Fallbacks were configured per model family so a failure never silently switched to a much weaker model."],
+      in_production: [
+        "Fallbacks were configured per model family so a failure never silently switched to a much weaker model.",
+      ],
       metrics: metrics(0.998, 3100, 0.47, null),
       measurement: { variant: "gateway_fallback", sample_size: 50 },
       trace_url: "https://langfuse.example.com/project/fixture/traces/fallback",

@@ -98,7 +98,11 @@ const CALLOUTS = ["insight", "tip", "warning"] as const;
 
 function sinkStep(i: number, chapter: Step["chapter"], omit: ReadonlySet<string>, extra: Partial<Step> = {}): Step {
   const entities = entitiesFor(i, omit).map((e) =>
-    i === 1 && e.id === "queue" ? { ...e, col: 6, row: 3 } : i === 1 && e.id === "generic" ? { ...e, col: 7, row: 3 } : e,
+    i === 1 && e.id === "queue"
+      ? { ...e, col: 6, row: 3 }
+      : i === 1 && e.id === "generic"
+        ? { ...e, col: 7, row: 3 }
+        : e,
   );
   const present = new Set(entities.map((e) => e.id));
   const lang = LANGS[i];
@@ -111,7 +115,8 @@ function sinkStep(i: number, chapter: Step["chapter"], omit: ReadonlySet<string>
       "Inline formats: `code`, **strong**, *em*, [a link](https://example.com), and literal text like p95 < 2 s or a * b.",
       "Second paragraph to check spacing between paragraphs in the guide panel.",
     ],
-    callout: i < 7 ? { kind: CALLOUTS[i % 3] ?? "insight", text: `A ${CALLOUTS[i % 3]} callout with **bold** text.` } : null,
+    callout:
+      i < 7 ? { kind: CALLOUTS[i % 3] ?? "insight", text: `A ${CALLOUTS[i % 3]} callout with **bold** text.` } : null,
     changes:
       i === 0
         ? []
@@ -150,7 +155,10 @@ const steps: Step[] = [
 ];
 
 const withGroups = (s: Step, groups: Step["scene"]["groups"]): Step => ({ ...s, scene: { ...s.scene, groups } });
-steps[1] = withGroups(steps[1] as Step, [box("front", "Front door", ["client", "human", "service"]), box("data", "Data", ["vector-db", "database"])]);
+steps[1] = withGroups(steps[1] as Step, [
+  box("front", "Front door", ["client", "human", "service"]),
+  box("data", "Data", ["vector-db", "database"]),
+]);
 steps[2] = withGroups(steps[2] as Step, [box("front", "Front door, wider", ["client", "human", "service", "llm"])]);
 steps[7] = withGroups(steps[7] as Step, [box("all-models", "Models", ["llm", "agent"])]);
 
