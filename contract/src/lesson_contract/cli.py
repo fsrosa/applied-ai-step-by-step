@@ -11,6 +11,7 @@ from pathlib import Path
 from lesson_contract import fs
 from lesson_contract.check import run_check
 from lesson_contract.fmt import run_fmt
+from lesson_contract.issues import errors
 from lesson_contract.schema_gen import build_schemas
 
 
@@ -39,10 +40,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         found = run_check(args.lessons, args.schema, args.today or dt.date.today())
         for issue in found:
             print(issue.render(), file=sys.stderr)
-        if found:
-            print(f"{len(found)} issue(s)", file=sys.stderr)
+        failed = len(errors(found))
+        if failed:
+            print(f"{failed} error(s), {len(found) - failed} warning(s)", file=sys.stderr)
             return 1
-        print("lesson contract: all checks passed")
+        suffix = f" ({len(found)} warning(s))" if found else ""
+        print(f"lesson contract: all checks passed{suffix}")
         return 0
 
     result = run_fmt(args.directory, dt.date.today())

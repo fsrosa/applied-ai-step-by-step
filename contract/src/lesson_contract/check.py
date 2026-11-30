@@ -10,7 +10,7 @@ from lesson_contract import issues as codes
 from lesson_contract.issues import Issue
 from lesson_contract.models import Catalog, Lesson
 from lesson_contract.parsing import parse_document
-from lesson_contract.rules import CATALOG_FILE, repository_issues
+from lesson_contract.rules import CATALOG_FILE, lesson_issues, repository_issues
 from lesson_contract.schema_gen import build_schemas
 
 
@@ -22,7 +22,10 @@ def run_check(lessons_dir: Path, schema_dir: Path | None, today: dt.date) -> lis
 
 
 def validate_repository(lessons_dir: Path, today: dt.date | None = None) -> list[Issue]:
-    """Lesson, catalog and cross-file rules for every file in `lessons_dir`; no generated files."""
+    """Lesson, catalog and cross-file rules for every file in `lessons_dir`; no generated files.
+
+    Returns errors and warnings; filter with `Issue.is_error`.
+    """
     today = today or dt.date.today()
     found: list[Issue] = []
     files = {path.name: fs.read_text(path) for path in fs.list_json_files(lessons_dir)}
@@ -34,6 +37,7 @@ def validate_repository(lessons_dir: Path, today: dt.date | None = None) -> list
         lesson, problems = parse_document(Lesson, text, today)
         if lesson is not None:
             lessons[name] = lesson
+            found += [w.in_file(name) for w in codes.warnings(lesson_issues(lesson, today))]
         else:
             errors[name] = problems
             found += [issue.in_file(name) for issue in problems]

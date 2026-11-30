@@ -178,6 +178,57 @@ def test_cli_check_passes_on_a_valid_tree(tree: Path, capsys: pytest.CaptureFixt
     assert "all checks passed" in capsys.readouterr().out
 
 
+def _add_crossing_link(tree: Path) -> None:
+    path = tree / "lessons" / f"{LESSON_ID}.json"
+    data = json.loads(path.read_text())
+    data["steps"][0]["scene"]["links"].append(
+        {
+            "id": "user-llm",
+            "source": "user",
+            "target": "llm",
+            "label": None,
+            "style": "dashed",
+            "arrow": "end",
+        }
+    )
+    lesson = Lesson.model_validate(data, context={"today": TODAY})
+    path.write_text(canonical_json(lesson))
+
+
+def test_check_reports_layout_warnings_alongside_errors(tree: Path) -> None:
+    _add_crossing_link(tree)
+    found = run_check(tree / "lessons", tree / "schema", TODAY)
+    assert [(i.file, i.code, i.severity) for i in found] == [
+        (f"{LESSON_ID}.json", codes.LINK_CROSSES_ENTITY, "warning")
+    ]
+
+
+def test_cli_check_prints_warnings_but_passes_when_there_are_no_errors(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _add_crossing_link(tree)
+    argv = ["check", "--lessons", str(tree / "lessons"), "--schema", str(tree / "schema")]
+
+    assert main([*argv, "--today", TODAY.isoformat()]) == 0
+    out = capsys.readouterr()
+    assert (
+        f"{LESSON_ID}.json: warning: link_crosses_entity at steps[0].scene.links[2]: "
+        "link 'user-llm' passes through entity 'app' at (1, 0)"
+    ) in out.err.splitlines()
+    assert "all checks passed (1 warning(s))" in out.out
+
+
+def test_cli_check_fails_when_errors_come_with_warnings(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _add_crossing_link(tree)
+    shutil.copy(FIXTURE_PATH, tree / "lessons" / "orphan.json")
+    argv = ["check", "--lessons", str(tree / "lessons"), "--schema", str(tree / "schema")]
+
+    assert main([*argv, "--today", TODAY.isoformat()]) == 1
+    assert "error(s), 1 warning(s)" in capsys.readouterr().err
+
+
 def test_cli_schema_writes_both_schemas(tmp_path: Path) -> None:
     assert main(["schema", "--out", str(tmp_path)]) == 0
     assert sorted(p.name for p in tmp_path.iterdir()) == [

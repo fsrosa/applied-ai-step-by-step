@@ -179,9 +179,9 @@ Array order is display order; prev/next navigation flattens tracks in order. `ti
 
 ## 3. Validation Rules (Layer 1 derivers)
 
-Shape, types, enums, lengths and ranges are enforced by Pydantic field constraints. Everything below is a **pure deriver** in `contract/src/lesson_contract/rules.py` returning `list[Issue]` where `Issue = { code, path, message, file }` (`path` like `steps[3].scene.flows[1].path[2]`; `file` is `""` for single-document rules and set by cross-file rules and `check`). Derivers never raise and never do I/O.
+Shape, types, enums, lengths and ranges are enforced by Pydantic field constraints. Everything below is a **pure deriver** in `contract/src/lesson_contract/rules.py` returning `list[Issue]` where `Issue = { code, path, message, file, severity }` (`path` like `steps[3].scene.flows[1].path[2]`; `file` is `""` for single-document rules and set by cross-file rules and `check`; `severity` is `error | warning`, default `error`). Derivers never raise and never do I/O.
 
-`Lesson` has a `model_validator(mode="after")` that calls `lesson_issues(lesson, today)` and raises `ContractViolation` (a `ValueError` carrying `.issues`) listing all issues, so the lab **cannot construct** an invalid lesson. `today` comes from the validation context (`Lesson.model_validate(data, context={"today": date})`), defaulting to `date.today()`. `Catalog` does the same with `catalog_issues`.
+`Lesson` has a `model_validator(mode="after")` that calls `lesson_issues(lesson, today)` and raises `ContractViolation` (a `ValueError` carrying `.issues`) listing all **errors**, so the lab **cannot construct** an invalid lesson. Warnings never block construction; `check` reports them. `today` comes from the validation context (`Lesson.model_validate(data, context={"today": date})`), defaulting to `date.today()`. `Catalog` does the same with `catalog_issues`.
 
 Issues raised while turning a file into a model (not rules, but reported by `check`/`fmt` with the same output format): `invalid_json` (malformed JSON), `invalid_shape` (a Pydantic field constraint, path from the error location), `catalog_missing` (`lessons/catalog.json` absent).
 
@@ -210,6 +210,12 @@ Issues raised while turning a file into a model (not rules, but reported by `che
 | L22 `measurement_missing` | A step with any non-null metric value has `measurement`. |
 
 (L12, L13, L18 were folded into Pydantic field constraints: badge count, id uniqueness lists, step count.)
+
+**Layout lint** (also returned by `lesson_issues`, `severity: warning`; printed by `check`, which still exits 0 when there are only warnings):
+
+| Code | Rule |
+|---|---|
+| W1 `link_crosses_entity` | A link, drawn as the straight segment between the centres of its endpoint cells (`(col + ½, row + ½)`), enters the interior of a third entity's cell in the same scene. Exact arithmetic; a segment that only touches a cell's corner does not count. Path `steps[i].scene.links[j]`. Fix by moving entities or accept the warning. |
 
 **Cross-file rules** (`repository_issues(catalog, lessons_by_file, lesson_errors_by_file, files) -> list[Issue]`, pure; inputs pre-loaded by the orchestrator and keyed by file name, e.g. `rag-hybrid-rerank.json`, so X3 can compare the stem with `lesson.id`):
 
@@ -280,7 +286,7 @@ contract-check: contract/node_modules ## CI gate; fails on stale generated files
 
 (`pytest` gets an explicit `contract/tests` path: run from the repo root without one it would also collect other packages' tests, e.g. `lab/`.)
 
-CI: `.github/workflows/contract.yml` runs `make contract-check` on every push and PR touching `contract/**`, `lessons/**`, `Makefile`, or the workflow file. Exit code non-zero on any issue; output is one line per issue: `<file>: <code> at <path>: <message>`.
+CI: `.github/workflows/contract.yml` runs `make contract-check` on every push and PR touching `contract/**`, `lessons/**`, `Makefile`, or the workflow file. Exit code non-zero on any error (warnings alone exit 0); output is one line per issue on stderr: `<file>: <code> at <path>: <message>`, or `<file>: warning: <code> at <path>: <message>` for warnings.
 
 Schema generation details:
 - `Lesson.model_json_schema(mode="serialization")` with a custom `GenerateJsonSchema` subclass that drops per-property `title` keys (otherwise `json2ts` emits a named alias per property, e.g. `export type Label = string`). Model-level titles stay, so TS gets `Lesson`, `Step`, `Entity`, …
@@ -320,17 +326,18 @@ Site consumption (site-side, documented here for alignment): `import type { Less
   - `contract/src/lesson_contract/models.py`: Pydantic models and enums (§2). Field constraints only; one `model_validator` on `Lesson` and `Catalog` delegating to derivers.
   - `contract/src/lesson_contract/rules.py`: `lesson_issues(lesson, today) -> list[Issue]`, `catalog_issues(catalog) -> list[Issue]`, `repository_issues(...) -> list[Issue]`, `canonical_json(model) -> str` (any contract model, `Lesson` and `Catalog` included), `is_canonical(text, model) -> bool`.
   - `contract/src/lesson_contract/formatting.py`: `format_value(value: float | None, metric: MetricDef) -> str` (§5.4); re-exported from `lesson_contract.authoring` and `lesson_contract`.
-  - `contract/src/lesson_contract/issues.py`: `Issue` dataclass and code constants.
+  - `contract/src/lesson_contract/issues.py`: `Issue` dataclass (`severity`, `is_error`), `errors(issues)` / `warnings(issues)` filters and code constants.
+  - `contract/src/lesson_contract/markdown.py`: `parse_inline(text) -> list[Token]`, `Token(type, text, href=None)` with `to_json()` (§2.7); used by L14.
   - `contract/src/lesson_contract/schema_gen.py`: `build_schemas() -> dict[str, str]` (filename → serialized schema text). Pure: models in, strings out.
   - `contract/src/lesson_contract/authoring.py`: thin constructors for the lab (`entity`, `badge`, `link`, `flow`, `sequence`, `group`, `scene`, `step`, `added`/`updated`/`removed`, `callout`, `code`, `measured`, `evolve`). Each returns a validated model; no rules or defaults of its own.
 - **Layer 2: Orchestration**
   - `contract/src/lesson_contract/parsing.py`: `parse_document(model, text, today) -> (model | None, list[Issue])`; converts Pydantic errors into issues (rule issues unwrapped from `ContractViolation`, others as `invalid_json` / `invalid_shape`).
-  - `contract/src/lesson_contract/check.py`: `run_check(lessons_dir, schema_dir: Path | None, today) -> list[Issue]`. Loads files via adapter, parses each (collecting parse errors per file instead of stopping), calls derivers, compares `build_schemas()` to committed files (G1); `schema_dir=None` skips G1. `validate_repository(lessons_dir, today=None) -> list[Issue]` is the same without G1 (`today` defaults to `date.today()`), for the lab's export/publish steps, which validate what they write without depending on generated-file state. (G2 is not in-process: it is the `make contract-check` regenerate + `git diff` step.)
+  - `contract/src/lesson_contract/check.py`: `run_check(lessons_dir, schema_dir: Path | None, today) -> list[Issue]`. Loads files via adapter, parses each (collecting parse errors per file instead of stopping), calls derivers, compares `build_schemas()` to committed files (G1); `schema_dir=None` skips G1. Both return errors and the layout warnings of every lesson that parsed; filter with `Issue.is_error`. `validate_repository(lessons_dir, today=None) -> list[Issue]` is the same without G1 (`today` defaults to `date.today()`), for the lab's export/publish steps, which validate what they write without depending on generated-file state. (G2 is not in-process: it is the `make contract-check` regenerate + `git diff` step.)
   - `contract/src/lesson_contract/fmt.py`: `run_fmt(lessons_dir, today) -> FmtResult(rewritten: list[Path], issues: list[Issue])` rewrites non-canonical valid files and reports the invalid ones it left untouched.
 - **Layer 3: Adapters**
   - `contract/src/lesson_contract/fs.py`: read lesson/catalog files, list `lessons/*.json`, write schema files. No rules here.
 - **Layer 4: Entrypoints**
-  - `contract/src/lesson_contract/cli.py`: `lesson-contract schema | check | fmt` (argparse; `[project.scripts]` entry point). Exit code 1 on issues.
+  - `contract/src/lesson_contract/cli.py`: `lesson-contract schema | check | fmt` (argparse; `[project.scripts]` entry point). `check` exits 1 on errors and prints warnings without failing.
   - `Makefile` targets `contract-gen`, `contract-check`.
   - `.github/workflows/contract.yml`.
   - `contract/package.json` scripts `gen:ts`.
@@ -405,3 +412,8 @@ Additive changes keep `schema_version: 1`. A new nullable field defaults to `nul
 | `run_check(..., schema_dir=None)` and `validate_repository(lessons_dir, today=None)` | additive Python API | lab CR3 |
 | `canonical_json` documented and tested for `Catalog` | clarification | lab CR4 |
 | `ModelRef.name` = upstream model id, not the gateway alias (also in the schema / TS docs) | documentation | lab CR5 |
+| §5.4 rounding: shortest decimal representation, half-up (`1150 ms` → `1.2 s`); ms/s chosen on the rounded ms; midpoint vectors; `contract/scripts/format-reference.mjs` | behaviour change of `format_value` (displayed strings only) | site CR, `.planning/decisions.md` |
+| `CatalogEntry.summary: str \| None` (≤ 240), filled for all 9 lessons | additive field | site CR |
+| §2.7 inline Markdown grammar (escapes, flat tokens, no nesting); `lesson_contract.markdown.parse_inline` + `contract/fixtures/markdown-vectors.json`; L14 ignores code spans | clarification, additive Python API; L14 relaxed | site CR |
+| §5.1/§5.3 replay: jump = any non-adjacent navigation; links of exiting entities leave in the exit phase; tween from the displayed value, delta always against step N−1 | clarification | site CR |
+| `Issue.severity` (`error \| warning`), `errors`/`warnings` filters; W1 `link_crosses_entity` warning; `check` exits 0 on warnings only | additive Python API, new warning | site CR |

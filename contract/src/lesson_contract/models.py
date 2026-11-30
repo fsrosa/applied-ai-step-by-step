@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from lesson_contract.issues import ContractViolation
+from lesson_contract.issues import ContractViolation, errors
 
 type Id = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$", max_length=64)]
 
@@ -266,7 +266,7 @@ class Lesson(ContractModel):
     def _enforce_lesson_rules(self, info: ValidationInfo) -> Self:
         from lesson_contract.rules import lesson_issues
 
-        issues = lesson_issues(self, _today(info))
+        issues = errors(lesson_issues(self, _today(info)))
         if issues:
             raise ContractViolation(issues)
         return self
@@ -298,7 +298,7 @@ class Catalog(ContractModel):
     def _enforce_catalog_rules(self) -> Self:
         from lesson_contract.rules import catalog_issues
 
-        issues = catalog_issues(self)
+        issues = errors(catalog_issues(self))
         if issues:
             raise ContractViolation(issues)
         return self

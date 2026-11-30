@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from fractions import Fraction
 
 from pydantic import BaseModel
 
@@ -175,6 +176,7 @@ def _scene_issues(scene: Scene, cols: int, rows: int, path: str) -> list[Issue]:
     found += _placement_issues(scene, cols, rows, path)
     entity_ids = {e.id for e in scene.entities}
     found += _link_issues(scene, entity_ids, path)
+    found += _link_crossing_warnings(scene, path)
     found += _flow_issues(scene, entity_ids, path)
     found += _group_issues(scene, entity_ids, path)
     return found
@@ -241,6 +243,49 @@ def _link_issues(scene: Scene, entity_ids: set[str], path: str) -> list[Issue]:
         else:
             pairs[pair] = link.id
     return found
+
+
+def _link_crossing_warnings(scene: Scene, path: str) -> list[Issue]:
+    cells = {e.id: (e.col, e.row) for e in scene.entities}
+    found: list[Issue] = []
+    for i, link in enumerate(scene.links):
+        a, b = cells.get(link.source), cells.get(link.target)
+        if a is None or b is None or a == b:
+            continue
+        for e in scene.entities:
+            if e.id in (link.source, link.target) or not _segment_crosses_cell(
+                a, b, (e.col, e.row)
+            ):
+                continue
+            found.append(
+                Issue(
+                    codes.LINK_CROSSES_ENTITY,
+                    f"{path}.links[{i}]",
+                    f"link '{link.id}' passes through entity '{e.id}' at ({e.col}, {e.row})",
+                    severity="warning",
+                )
+            )
+    return found
+
+
+def _segment_crosses_cell(a: tuple[int, int], b: tuple[int, int], cell: tuple[int, int]) -> bool:
+    """Whether the straight segment between two cell centres enters the interior of `cell`.
+
+    Exact (Liang-Barsky on fractions): grazing a corner does not count.
+    """
+    ax, ay = Fraction(2 * a[0] + 1, 2), Fraction(2 * a[1] + 1, 2)
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    cx, cy = cell
+    t_in, t_out = Fraction(0), Fraction(1)
+    for p, q in ((-dx, ax - cx), (dx, cx + 1 - ax), (-dy, ay - cy), (dy, cy + 1 - ay)):
+        if p == 0:
+            if q <= 0:
+                return False
+        elif p < 0:
+            t_in = max(t_in, q / p)
+        else:
+            t_out = min(t_out, q / p)
+    return t_out > t_in
 
 
 def _flow_issues(scene: Scene, entity_ids: set[str], path: str) -> list[Issue]:

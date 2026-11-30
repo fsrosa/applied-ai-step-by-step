@@ -79,19 +79,19 @@ flowchart TD
     ci --> c["lesson-contract check"]
     c --> c1["G1 schema freshness"]
     c --> c2["Parse each lessons/*.json (collect errors per file)"]
-    c --> c3["Lesson rules L1–L22"]
+    c --> c3["Lesson rules L1–L22<br/>+ layout warning W1"]
     c --> c4["Catalog + cross-file rules C1–C4, X3, X4"]
     ci --> r["make contract-gen + tsc --noEmit<br/>+ git diff --exit-code (G2 TS freshness)"]
-    t & lint & c1 & c2 & c3 & c4 & r --> verdict{"Any issue?"}
+    t & lint & c1 & c2 & c3 & c4 & r --> verdict{"Any error?"}
     verdict -- yes --> fail["Fail: one line per issue<br/>file: code at path: message"]
-    verdict -- no --> pass["Pass"]
+    verdict -- no --> pass["Pass (warnings printed as<br/>file: warning: code at path: message)"]
 ```
 
 | Command | What it does |
 |---|---|
 | `make contract-gen` | Regenerates `contract/schema/*.json` and `contract/ts/*.ts`. |
 | `make contract-check` | CI gate: pytest, ruff + mypy, `lesson-contract check`, regenerate, `tsc --noEmit`, `git diff --exit-code -- contract/schema contract/ts`. |
-| `uv run --project contract lesson-contract check --lessons lessons --schema contract/schema [--today YYYY-MM-DD]` | Validates every file in `lessons/`, cross-file rules and schema freshness. Exit 1 on any issue. |
+| `uv run --project contract lesson-contract check --lessons lessons --schema contract/schema [--today YYYY-MM-DD]` | Validates every file in `lessons/`, cross-file rules and schema freshness. Exit 1 on any error; warnings are printed but do not fail. |
 | `uv run --project contract lesson-contract fmt lessons` | Rewrites valid, non-canonical files into canonical form; reports invalid files and leaves them untouched. |
 | `uv run --project contract lesson-contract schema --out contract/schema` | Writes the JSON Schemas. |
 
@@ -224,6 +224,12 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 | `catalog_missing` | `lessons/catalog.json` exists. |
 | `schema_stale` | Committed JSON Schemas equal what the models generate. |
 
+Every `Issue` has a `severity` (`error`, the default, or `warning`). Model validators raise on errors only. `check` prints warnings as `<file>: warning: <code> at <path>: <message>` and exits 0 when there are no errors. Current warnings:
+
+| Code | Warning |
+|---|---|
+| `link_crosses_entity` | A link's straight segment (cell centre to cell centre) passes through a third entity's cell; touching only a corner is fine. |
+
 ## Replay semantics (normative for `site/`)
 
 1. **Snapshot diff.** On moving from step A to step B, compare scene entities by id: in A only → *exit*; in both with any changed field → *update* (position change → *move*); in B only → *enter*. Links diff the same way by id. Phases run in order: exits → updates/moves → enters → link changes → flows start. A link whose source or target exits disappears in the exit phase, with its entity. The animated diff is only for **adjacent** steps (next/previous in reading order). A **jump** is any non-adjacent navigation (deep link, picker, skipping steps); it renders the target snapshot directly, with no intermediate animation.
@@ -272,6 +278,6 @@ s = scene(
 )
 ```
 
-Public API: `lesson_contract` exports the models (`Lesson`, `Step`, `Scene`, `Entity`, `Link`, `Flow`, `Group`, `Badge`, `Callout`, `Change`, `CodeSnippet`, `Measurement`, `MetricDef`, `Goal`, `Layout`, `Provenance`, `ModelRef`, `DatasetRef`, `Catalog`, `Track`, `CatalogEntry`), `Issue`, `ContractViolation`, `canonical_json`, `is_canonical`, `lesson_issues`, `catalog_issues`, `repository_issues`, `run_check`, `validate_repository`, `format_value`. `lesson_contract.authoring` provides `format_value(value, metric)` (spec formatting, for prose and badges), `entity`, `badge`, `link` (id defaults to `<source>-<target>`), `flow`, `sequence` (assigns ascending `order`; a tuple of flows plays together), `group`, `scene`, `step`, `added` / `updated` / `removed`, `callout`, `code`, `measured`, and `evolve` (re-validated copy with changes, for carrying an entity into the next step).
+Public API: `lesson_contract` exports the models (`Lesson`, `Step`, `Scene`, `Entity`, `Link`, `Flow`, `Group`, `Badge`, `Callout`, `Change`, `CodeSnippet`, `Measurement`, `MetricDef`, `Goal`, `Layout`, `Provenance`, `ModelRef`, `DatasetRef`, `Catalog`, `Track`, `CatalogEntry`), `Issue`, `ContractViolation`, `canonical_json`, `is_canonical`, `lesson_issues`, `catalog_issues`, `repository_issues`, `run_check`, `validate_repository`, `format_value` (`run_check` and `validate_repository` return errors and warnings; filter with `Issue.is_error` or `lesson_contract.issues.errors`). `lesson_contract.markdown.parse_inline(text)` tokenizes the restricted inline Markdown. `lesson_contract.authoring` provides `format_value(value, metric)` (spec formatting, for prose and badges), `entity`, `badge`, `link` (id defaults to `<source>-<target>`), `flow`, `sequence` (assigns ascending `order`; a tuple of flows plays together), `group`, `scene`, `step`, `added` / `updated` / `removed`, `callout`, `code`, `measured`, and `evolve` (re-validated copy with changes, for carrying an entity into the next step).
 
 **Site (TypeScript).** Import types only, straight from source, no build step: `import type { Lesson, Step, Entity } from "../contract/ts/lesson"` and `import type { Catalog } from "../contract/ts/catalog"` (or a tsconfig path alias such as `"@contract/*": ["../contract/ts/*"]`). Read lesson JSON at build time from `lessons/`; the site trusts `check` and does not re-validate at runtime. Both files declare their own `Id` alias; import each type from the file that defines it.

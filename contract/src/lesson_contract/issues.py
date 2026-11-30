@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import Literal
 
 # Lesson rules
 DUPLICATE_STEP_ID = "duplicate_step_id"  # L1
@@ -29,6 +31,7 @@ RUN_DATE_IN_FUTURE = "run_date_in_future"  # L19
 TRACE_URL_SCHEME = "trace_url_scheme"  # L20
 CODE_TOO_LONG = "code_too_long"  # L21
 MEASUREMENT_MISSING = "measurement_missing"  # L22
+LINK_CROSSES_ENTITY = "link_crosses_entity"  # W1 (warning)
 
 # Catalog and cross-file rules
 DUPLICATE_CATALOG_ID = "duplicate_catalog_id"  # C1
@@ -47,24 +50,41 @@ INVALID_SHAPE = "invalid_shape"
 CATALOG_MISSING = "catalog_missing"
 
 
+type Severity = Literal["error", "warning"]
+
+
 @dataclass(frozen=True)
 class Issue:
     code: str
     path: str
     message: str
     file: str = ""
+    severity: Severity = "error"
+
+    @property
+    def is_error(self) -> bool:
+        return self.severity == "error"
 
     def in_file(self, file: str) -> Issue:
         return replace(self, file=file)
 
     def render(self) -> str:
         where = f"{self.file}: " if self.file else ""
+        level = "warning: " if self.severity == "warning" else ""
         at = f" at {self.path}" if self.path else ""
-        return f"{where}{self.code}{at}: {self.message}"
+        return f"{where}{level}{self.code}{at}: {self.message}"
+
+
+def errors(issues: Iterable[Issue]) -> list[Issue]:
+    return [issue for issue in issues if issue.is_error]
+
+
+def warnings(issues: Iterable[Issue]) -> list[Issue]:
+    return [issue for issue in issues if not issue.is_error]
 
 
 class ContractViolation(ValueError):
-    """Raised by model validators; carries every issue found, not just the first."""
+    """Raised by model validators; carries every error found, not just the first."""
 
     def __init__(self, issues: list[Issue]) -> None:
         self.issues = issues
