@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from tools import fixtures as fx
 from tools.derivers import (
     Status,
+    alt_reply_issues,
     cache_hit_observed,
     classify_http_failure,
     cosine,
@@ -27,6 +28,7 @@ from tools.derivers import (
     make_traceparent,
     rerank_order_ok,
     services_health_issues,
+    verdict_valid,
 )
 from tools.runner import Clock, poll
 
@@ -115,6 +117,10 @@ def published_ports(states: Sequence[Mapping[str, object]]) -> set[int]:
             if isinstance(pub, Mapping) and pub.get("PublishedPort"):
                 ports.add(int(pub["PublishedPort"]))
     return ports
+
+
+def _attempts_note(attempts: int) -> str:
+    return f" (attempt {attempts}: earlier 429/5xx retried)" if attempts > 1 else ""
 
 
 def _fail(service: str, resp: HttpResponse) -> tuple[Status, str]:
@@ -410,12 +416,76 @@ class LiveProbes:
         )
 
     def llm_fallback_demo(self) -> tuple[Status, str]:
-        r = self._chat("demo-broken-primary")
+        r, attempts = self._alt("demo-broken-primary")
         if r.status != 200:
             return _fail("litellm", r)
         attempted = r.headers.get("x-litellm-attempted-fallbacks", "0")
+        served = r.headers.get("x-litellm-model-name", "?")
         if fallback_observed(r.headers, "chat-small-backup"):
-            return "pass", f"served by chat-small-backup ({r.json().get('model')}) after {attempted} fallback(s)"
+            return "pass", (
+                f"served by chat-small-backup ({served}) after {attempted} fallback(s), cross-provider"
+                f"{_attempts_note(attempts)}"
+            )
         if attempted == "0" and r.headers.get("x-litellm-model-group") == "demo-broken-primary":
             return "pass", "primary repaired (LITELLM_DEMO_PRIMARY_API_BASE): served with 0 fallbacks"
         return "fail", f"unexpected routing: group={r.headers.get('x-litellm-model-group')} fallbacks={attempted}"
+
+    # --- OpenRouter (need OPENROUTER_API_KEY) --------------------------------
+
+    def _alt(
+        self,
+        model: str,
+        extra: Mapping[str, object] | None = None,
+        messages: list[dict[str, str]] | None = None,
+    ) -> tuple[HttpResponse, int]:
+        """A chat call that retries Google's intermittent 429/5xx, like the lab's transport retry."""
+        for attempt in range(1, fx.ALT_ATTEMPTS + 1):
+            r = self._chat(model, extra, messages=messages)
+            if r.status is not None and r.status != 429 and r.status < 500:
+                return r, attempt
+            if attempt < fx.ALT_ATTEMPTS:
+                self.clock.sleep(fx.ALT_RETRY_S)
+        return r, fx.ALT_ATTEMPTS
+
+    def alt_chat(self) -> tuple[Status, str]:
+        r, attempts = self._alt("chat-alt")
+        if r.status != 200:
+            return _fail("litellm", r)
+        data = r.json()
+        issues = alt_reply_issues(data)
+        if issues:
+            return "fail", "; ".join(issues)
+        usage = data.get("usage", {})
+        cost = float(r.headers.get("x-litellm-response-cost") or 0)
+        return "pass", (
+            f"{r.headers.get('x-litellm-model-name')} via {data.get('provider')} (byok={usage.get('is_byok')}),"
+            f" 0 reasoning tokens, list ${cost:.8f}, {r.elapsed_s * 1000:.0f} ms{_attempts_note(attempts)}"
+        )
+
+    def alt_json_schema(self) -> tuple[Status, str]:
+        r, attempts = self._alt(
+            "chat-alt", {"response_format": fx.VERDICT_SCHEMA, "max_tokens": 40}, messages=fx.VERDICT_MESSAGES
+        )
+        if r.status != 200:
+            return _fail("litellm", r)
+        content = r.json()["choices"][0]["message"].get("content") or ""
+        if not verdict_valid(content):
+            return "fail", f"strict schema not honoured: {content[:80]!r}"
+        return "pass", f"schema-valid despite a conflicting prompt: {content.strip()}{_attempts_note(attempts)}"
+
+    def alt_tool_call(self) -> tuple[Status, str]:
+        r, attempts = self._alt(
+            "chat-alt",
+            {"tools": [fx.WEATHER_TOOL], "tool_choice": "required", "max_tokens": 60},
+            messages=fx.WEATHER_MESSAGES,
+        )
+        if r.status != 200:
+            return _fail("litellm", r)
+        calls = r.json()["choices"][0]["message"].get("tool_calls") or []
+        try:
+            args = json.loads(calls[0]["function"]["arguments"]) if calls else None
+        except ValueError:
+            args = None
+        if not calls or calls[0]["function"]["name"] != "get_weather" or not isinstance(args, dict):
+            return "fail", f"no valid get_weather call: {calls!r:.120}"
+        return "pass", f"get_weather({json.dumps(args)}){_attempts_note(attempts)}"

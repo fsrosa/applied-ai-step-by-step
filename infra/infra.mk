@@ -51,7 +51,7 @@ infra-health: infra-status ## alias of infra-status
 infra-logs: ## follow logs (SERVICE=name for one service)
 	$(INFRA_COMPOSE) logs -f --tail=200 $(SERVICE)
 
-infra-smoke: ## end-to-end smoke test (LLM checks SKIP without OPENCODE_API_KEY)
+infra-smoke: ## end-to-end smoke test (provider checks SKIP without OPENCODE_API_KEY / OPENROUTER_API_KEY)
 	@$(INFRA_PY)
 
 infra-test: ## unit tests for the infra toolkit

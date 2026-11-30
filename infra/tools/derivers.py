@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -13,6 +14,9 @@ Mode = Literal["local", "vps"]
 Status = Literal["pass", "fail", "skip"]
 
 NO_KEY_REASON = "OPENCODE_API_KEY not set"
+NO_OPENROUTER_KEY_REASON = "OPENROUTER_API_KEY not set"
+KEY_REASONS: Mapping[str, str] = {"OPENCODE_API_KEY": NO_KEY_REASON, "OPENROUTER_API_KEY": NO_OPENROUTER_KEY_REASON}
+OPENROUTER_PROVIDER = "Google AI Studio"  # decisions.md: pinned BYOK provider
 LAB_DB_HOST_PORT = 5433
 HOST_PORTS = (3000, 3030, 4000, 5433, 8080, 9090)
 
@@ -81,7 +85,7 @@ class Issue:
 class CheckSpec:
     id: str
     needs: tuple[str, ...] = ()
-    requires_llm: bool = False
+    requires_keys: tuple[str, ...] = ()
     health: bool = False
     skip_reason: str | None = None
 
@@ -232,6 +236,15 @@ def validate_env(env: Mapping[str, str], mode: Mode) -> list[Issue]:
                 "paste your OpenCode key into .env",
             )
         )
+    if "OPENROUTER_API_KEY" not in present:
+        issues.append(
+            Issue(
+                "warning",
+                "OPENROUTER_API_KEY",
+                "is empty: OpenRouter checks will be skipped (chat-alt, chat-small-backup, lesson-8 fallback)",
+                "paste your OpenRouter key into .env",
+            )
+        )
     return issues
 
 
@@ -252,23 +265,27 @@ SMOKE_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("rerank.direct", needs=("rerank.health",)),
     CheckSpec("rerank.via_gateway", needs=("litellm.aliases", "rerank.health")),
     CheckSpec("litellm.trace_export", needs=("rerank.via_gateway", "langfuse.auth")),
-    CheckSpec("llm.chat", needs=("litellm.aliases",), requires_llm=True),
-    CheckSpec("llm.embed", needs=("litellm.aliases",), requires_llm=True),
-    CheckSpec("llm.trace_in_langfuse", needs=("llm.chat", "langfuse.auth"), requires_llm=True),
-    CheckSpec("llm.cache_opt_in", needs=("llm.chat", "litellm.cache_ping"), requires_llm=True),
-    CheckSpec("llm.fallback_demo", needs=("litellm.aliases",), requires_llm=True),
+    CheckSpec("llm.chat", needs=("litellm.aliases",), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.embed", needs=("litellm.aliases",), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.trace_in_langfuse", needs=("llm.chat", "langfuse.auth"), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.cache_opt_in", needs=("llm.chat", "litellm.cache_ping"), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("alt.chat", needs=("litellm.aliases",), requires_keys=("OPENROUTER_API_KEY",)),
+    CheckSpec("alt.json_schema", needs=("alt.chat",), requires_keys=("OPENROUTER_API_KEY",)),
+    CheckSpec("alt.tool_call", needs=("alt.chat",), requires_keys=("OPENROUTER_API_KEY",)),
+    # The primary is unreachable on purpose, so only the OpenRouter backup needs a key.
+    CheckSpec("llm.fallback_demo", needs=("litellm.aliases",), requires_keys=("OPENROUTER_API_KEY",)),
 )
 
 
 def plan_checks(env: Mapping[str, str], *, health_only: bool = False) -> list[CheckSpec]:
-    """Ordered check plan. Without a key, LLM checks are planned as skips, never dropped."""
-    has_key = bool(env.get("OPENCODE_API_KEY", "").strip())
+    """Ordered check plan. A check whose provider key is empty is planned as a skip, never dropped."""
     plan: list[CheckSpec] = []
     for spec in SMOKE_CHECKS:
         if health_only and not spec.health:
             continue
-        if spec.requires_llm and not has_key:
-            spec = CheckSpec(spec.id, spec.needs, spec.requires_llm, spec.health, NO_KEY_REASON)
+        missing = [k for k in spec.requires_keys if not env.get(k, "").strip()]
+        if missing:
+            spec = CheckSpec(spec.id, spec.needs, spec.requires_keys, spec.health, KEY_REASONS[missing[0]])
         plan.append(spec)
     return plan
 
@@ -299,6 +316,11 @@ def classify_http_failure(service: str, status: int | None, body: str) -> Diagno
                 "OpenCode Go rejected a request without an x-opencode-session header.",
                 "send x-opencode-session on every call; the alias must be listed in "
                 "forward_client_headers_to_llm_api in infra/litellm/config.yaml",
+            )
+        if (status == 401 or "authenticationerror" in text) and "openrouterexception" in text:
+            return Diagnosis(
+                "OpenRouter rejected OPENROUTER_API_KEY.",
+                "check the key at openrouter.ai/settings/keys, then run `make infra-up`",
             )
         if status == 401 or "authenticationerror" in text:
             return Diagnosis(
@@ -345,6 +367,32 @@ def cache_hit_observed(first_headers: Mapping[str, str], second_headers: Mapping
     return bool(_header(second_headers, "x-litellm-cache-key")) and not _header(first_headers, "x-litellm-cache-key")
 
 
+def alt_reply_issues(body: Mapping[str, object]) -> list[str]:
+    """What is wrong with a non-streamed OpenRouter reply: content, pinned provider, reasoning off."""
+    issues: list[str] = []
+    choices = body.get("choices")
+    message = choices[0].get("message", {}) if isinstance(choices, list) and choices else {}
+    if not (message.get("content") or "").strip():
+        issues.append("empty content")
+    if body.get("provider") != OPENROUTER_PROVIDER:
+        issues.append(f"provider {body.get('provider')!r}, expected {OPENROUTER_PROVIDER!r}")
+    usage = body.get("usage")
+    details = usage.get("completion_tokens_details") if isinstance(usage, Mapping) else None
+    reasoning = details.get("reasoning_tokens", 0) if isinstance(details, Mapping) else 0
+    if reasoning:
+        issues.append(f"{reasoning} reasoning tokens (reasoning must be off)")
+    return issues
+
+
+def verdict_valid(content: str) -> bool:
+    """`content` satisfies the smoke's strict schema: exactly {"answer": "yes" | "no"}."""
+    try:
+        obj = json.loads(content)
+    except ValueError:
+        return False
+    return isinstance(obj, dict) and set(obj) == {"answer"} and obj["answer"] in ("yes", "no")
+
+
 def fallback_observed(headers: Mapping[str, str], expected_served_alias: str) -> bool:
     """The gateway fell back at least once and the backup alias served the answer."""
     try:
@@ -367,19 +415,21 @@ def summarize(results: Iterable[CheckResult], preflight_issues: Sequence[Issue] 
         lines.append(f"{r.status.upper():5} {r.id:26} {r.duration_s:6.2f}s  {r.detail}".rstrip())
     failed = [r for r in results if r.status == "fail"]
     skipped = [r for r in results if r.status == "skip"]
-    no_key = [r for r in skipped if r.detail == NO_KEY_REASON]
+    no_key = [r for r in skipped if r.detail in KEY_REASONS.values()]
 
     if skipped:
         lines.append("")
         for r in skipped:
             lines.append(f"SKIP  {r.id:26} {r.detail}")
-    if no_key:
-        lines.append(f"{len(no_key)} LLM checks skipped: OPENCODE_API_KEY is empty in .env.")
+    for var, reason in KEY_REASONS.items():
+        count = sum(r.detail == reason for r in no_key)
+        if count:
+            lines.append(f"{count} LLM checks skipped: {var} is empty in .env.")
     if failed:
         lines.append(f"{len(failed)} check(s) failed: {', '.join(r.id for r in failed)}.")
         return Summary(lines, 1)
     if no_key:
-        lines.append("All non-LLM services are healthy. Add the key and re-run `make infra-smoke`.")
+        lines.append("All checks that could run passed. Add the missing key(s) and re-run `make infra-smoke`.")
     else:
         lines.append(f"All {len(results) - len(skipped)} checks passed.")
     return Summary(lines, 0)
@@ -430,6 +480,7 @@ def expected_aliases() -> frozenset[str]:
         {
             "chat-small",
             "chat-small-backup",
+            "chat-alt",
             "chat-large",
             "chat-large-backup",
             "judge",

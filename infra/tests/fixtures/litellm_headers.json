@@ -1,5 +1,5 @@
 {
-  "_source": "Real responses from LiteLLM v1.111.1 and TEI 1.10.0 (BAAI/bge-reranker-base), captured 2026-11-30. Cache via mock_response deployments (spike V3/V5); fallback, invalid-key and missing-session errors from OpenCode Go (https://opencode.ai/inference/go/openai/v1) in spike V8.",
+  "_source": "Real responses from LiteLLM v1.111.1 and TEI 1.10.0 (BAAI/bge-reranker-base), captured 2026-11-30. Cache via mock_response deployments (spike V3/V5); fallback, invalid-key and missing-session errors from OpenCode Go (https://opencode.ai/inference/go/openai/v1) in spike V8; OpenRouter chat-alt body (google/gemini-3.1-flash-lite, Google BYOK) in spike V10.",
   "fallback_headers": {
     "x-litellm-call-id": "526e5f2f-7ce3-4392-8600-6e625ac090d9",
     "x-litellm-model-id": "9d134d5a0d3823904c5adad7c9ff7160a9be76cacdca913e894e5ffc9a18e114",
@@ -74,6 +74,7 @@
   },
   "upstream_auth_error_body": "{\"error\":{\"message\":\"litellm.AuthenticationError: AuthenticationError: OpenAIException - Invalid credential\\n\\nLiteLLM: model group 'bad-key' failed with the error above and no fallback model group was found for it, so the request was not retried on another model. Fallbacks are configured for: demo-broken-primary. Add a fallbacks entry for that model group (Router fallbacks or proxy router_settings.fallbacks) to retry on another model.\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"401\"}}",
   "missing_session_error_body": "{\"error\":{\"message\":\"litellm.BadRequestError: OpenAIException - Request is missing x-opencode-session and cannot be routed efficiently. Please see https://opencode.ai/v2/docs/console/go/#where-can-i-use-it\\n\\nLiteLLM: model group 'bad-key' failed with the error above and no fallback model group was found for it, so the request was not retried on another model. Fallbacks are configured for: demo-broken-primary. Add a fallbacks entry for that model group (Router fallbacks or proxy router_settings.fallbacks) to retry on another model.\",\"type\":\"MissingSessionID\",\"param\":null,\"code\":\"400\"}}",
+  "openrouter_no_key_error_body": "{\"error\":{\"message\":\"litellm.AuthenticationError: AuthenticationError: OpenrouterException - {\\\"error\\\":{\\\"message\\\":\\\"No cookie auth credentials found\\\",\\\"code\\\":401}}\\n\\nLiteLLM: model group 'chat-alt' failed with the error above and no fallback model group was found for it, so the request was not retried on another model. Fallbacks are configured for: chat-resilient, demo-broken-primary. Add a fallbacks entry for that model group (Router fallbacks or proxy router_settings.fallbacks) to retry on another model.\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"401\"}}",
   "master_key_error_body": "{\"error\":{\"message\":\"No connected db.\",\"type\":\"no_db_connection\",\"param\":null,\"code\":\"400\"}}",
   "unknown_alias_body": "{\"error\":{\"message\":\"/chat/completions: Invalid model name passed in model=no-such-alias. Call `/v1/models` to view available models for your key.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"400\",\"provider_specific_fields\":{\"error\":\"/chat/completions: Invalid model name passed in model=no-such-alias. Call `/v1/models` to view available models for your key.\"}}}",
   "rerank_gateway_results": [
@@ -111,5 +112,48 @@
       "index": 3,
       "score": 0.00043820238
     }
-  ]
+  ],
+  "openrouter_chat_body": {
+    "id": "gen-1796053258-KlmHcde4LZp63LoqyQrr",
+    "created": 1796053258,
+    "model": "chat-alt",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+          "content": "Hi.",
+          "role": "assistant"
+        }
+      }
+    ],
+    "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 7,
+      "total_tokens": 9,
+      "completion_tokens_details": {
+        "audio_tokens": 0,
+        "reasoning_tokens": 0,
+        "image_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": 0,
+        "cached_tokens": 0,
+        "video_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_creation_tokens": 0
+      },
+      "cost": 0,
+      "is_byok": true,
+      "cost_details": {
+        "upstream_inference_cost": 4.75e-06,
+        "upstream_inference_prompt_cost": 1.75e-06,
+        "upstream_inference_completions_cost": 3e-06
+      }
+    },
+    "provider": "Google AI Studio",
+    "service_tier": "default",
+    "system_fingerprint": null
+  }
 }

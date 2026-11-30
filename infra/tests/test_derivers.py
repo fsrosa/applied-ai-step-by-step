@@ -7,9 +7,11 @@ import pytest
 from tools.derivers import (
     LONG_RUNNING_SERVICES,
     NO_KEY_REASON,
+    NO_OPENROUTER_KEY_REASON,
     ONE_SHOT_SERVICES,
     CheckResult,
     Issue,
+    alt_reply_issues,
     cache_hit_observed,
     classify_http_failure,
     cosine,
@@ -22,6 +24,7 @@ from tools.derivers import (
     services_health_issues,
     summarize,
     validate_env,
+    verdict_valid,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -64,9 +67,9 @@ def test_example_env_is_valid_locally(example_env: dict[str, str]) -> None:
     assert errors(validate_env(example_env, "local")) == []
 
 
-def test_empty_llm_key_is_a_warning_not_a_blocker(example_env: dict[str, str]) -> None:
+def test_empty_provider_keys_are_warnings_not_blockers(example_env: dict[str, str]) -> None:
     issues = validate_env(example_env, "local")
-    assert [(i.level, i.var) for i in issues] == [("warning", "OPENCODE_API_KEY")]
+    assert [(i.level, i.var) for i in issues] == [("warning", "OPENCODE_API_KEY"), ("warning", "OPENROUTER_API_KEY")]
 
 
 def test_missing_langfuse_secret_names_the_variable_and_the_fix(example_env: dict[str, str]) -> None:
@@ -143,23 +146,35 @@ def test_vps_requires_https_public_url_and_domain(example_env: dict[str, str]) -
 # --- plan_checks ----------------------------------------------------------
 
 
-def test_without_a_key_exactly_the_llm_checks_are_planned_as_skips(example_env: dict[str, str]) -> None:
+OPENCODE_CHECKS = {"llm.chat", "llm.embed", "llm.trace_in_langfuse", "llm.cache_opt_in"}
+OPENROUTER_CHECKS = {"alt.chat", "alt.json_schema", "alt.tool_call", "llm.fallback_demo"}
+
+
+def _skips(plan: list) -> dict[str, str]:
+    return {c.id: c.skip_reason for c in plan if c.skip_reason}
+
+
+def test_without_keys_exactly_the_llm_checks_are_planned_as_skips(example_env: dict[str, str]) -> None:
     plan = plan_checks(example_env)
-    skipped = {c.id for c in plan if c.skip_reason}
-    assert skipped == {c.id for c in plan if c.requires_llm}
-    assert skipped == {"llm.chat", "llm.embed", "llm.trace_in_langfuse", "llm.cache_opt_in", "llm.fallback_demo"}
-    assert all(c.skip_reason == NO_KEY_REASON for c in plan if c.skip_reason)
+    assert set(_skips(plan)) == {c.id for c in plan if c.requires_keys} == OPENCODE_CHECKS | OPENROUTER_CHECKS
 
 
-def test_with_a_key_nothing_is_planned_as_skipped(example_env: dict[str, str]) -> None:
+def test_each_provider_key_gates_only_its_own_checks(example_env: dict[str, str]) -> None:
     example_env["OPENCODE_API_KEY"] = "oc-123"
+    assert _skips(plan_checks(example_env)) == dict.fromkeys(OPENROUTER_CHECKS, NO_OPENROUTER_KEY_REASON)
+    example_env |= {"OPENCODE_API_KEY": "", "OPENROUTER_API_KEY": "or-123"}
+    assert _skips(plan_checks(example_env)) == dict.fromkeys(OPENCODE_CHECKS, NO_KEY_REASON)
+
+
+def test_with_both_keys_nothing_is_planned_as_skipped(example_env: dict[str, str]) -> None:
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123"}
     assert not any(c.skip_reason for c in plan_checks(example_env))
 
 
 def test_health_only_never_includes_api_or_llm_checks(example_env: dict[str, str]) -> None:
-    example_env["OPENCODE_API_KEY"] = "oc-123"
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123"}
     plan = plan_checks(example_env, health_only=True)
-    assert plan and all(c.health and not c.requires_llm for c in plan)
+    assert plan and all(c.health and not c.requires_keys for c in plan)
     assert "rerank.via_gateway" not in {c.id for c in plan}
 
 
@@ -187,6 +202,11 @@ def test_langfuse_401_names_both_remedies() -> None:
 def test_upstream_401_blames_the_opencode_key() -> None:
     body = CAPTURES["upstream_auth_error_body"]
     assert classify_http_failure("litellm", 401, body).message == "OpenCode rejected OPENCODE_API_KEY."
+
+
+def test_openrouter_401_blames_the_openrouter_key_not_opencode() -> None:
+    body = CAPTURES["openrouter_no_key_error_body"]
+    assert classify_http_failure("litellm", 401, body).message == "OpenRouter rejected OPENROUTER_API_KEY."
 
 
 def test_missing_session_header_names_x_opencode_session() -> None:
@@ -271,6 +291,40 @@ def test_no_fallback_on_a_direct_answer() -> None:
     assert not fallback_observed(CAPTURES["cache_miss_headers"], CAPTURES["fallback_served_alias"])
 
 
+# --- OpenRouter replies -----------------------------------------------------
+
+
+def test_pinned_byok_reply_without_reasoning_has_no_issues() -> None:
+    assert alt_reply_issues(CAPTURES["openrouter_chat_body"]) == []
+
+
+def test_reply_from_another_provider_is_flagged() -> None:
+    body = CAPTURES["openrouter_chat_body"] | {"provider": "Google Vertex"}
+    assert alt_reply_issues(body) == ["provider 'Google Vertex', expected 'Google AI Studio'"]
+
+
+def test_reasoning_tokens_and_empty_content_are_flagged() -> None:
+    body = json.loads(json.dumps(CAPTURES["openrouter_chat_body"]))
+    body["usage"]["completion_tokens_details"]["reasoning_tokens"] = 122
+    body["choices"][0]["message"]["content"] = ""
+    assert alt_reply_issues(body) == ["empty content", "122 reasoning tokens (reasoning must be off)"]
+
+
+@pytest.mark.parametrize(
+    ("content", "ok"),
+    [
+        ('{"answer": "no"}', True),
+        ('{"answer":"yes"}', True),
+        ('{"answer": "maybe"}', False),
+        ('{"answer": "no", "why": "x"}', False),
+        ("no", False),
+        ("[]", False),
+    ],
+)
+def test_verdict_must_match_the_strict_schema(content: str, ok: bool) -> None:
+    assert verdict_valid(content) is ok
+
+
 def test_fallback_to_the_wrong_alias_is_not_accepted() -> None:
     assert not fallback_observed(CAPTURES["fallback_headers"], "chat-large-backup")
 
@@ -284,11 +338,17 @@ def test_all_pass_exits_zero() -> None:
     assert s.lines[-1] == "All 2 checks passed."
 
 
+def test_openrouter_skips_name_their_own_key() -> None:
+    s = summarize([CheckResult("llm.chat", "pass"), CheckResult("alt.chat", "skip", detail=NO_OPENROUTER_KEY_REASON)])
+    assert s.exit_code == 0
+    assert "1 LLM checks skipped: OPENROUTER_API_KEY is empty in .env." in s.lines
+
+
 def test_skips_without_key_exit_zero_with_a_banner() -> None:
     s = summarize([CheckResult("a", "pass"), CheckResult("llm.chat", "skip", detail=NO_KEY_REASON)])
     assert s.exit_code == 0
     assert "1 LLM checks skipped: OPENCODE_API_KEY is empty in .env." in s.lines
-    assert "Add the key" in s.lines[-1]
+    assert "Add the missing key" in s.lines[-1]
 
 
 def test_any_failure_exits_one() -> None:
