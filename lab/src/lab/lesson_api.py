@@ -17,9 +17,20 @@ from typing import Any, Literal, Protocol
 from lesson_contract import Lesson
 from pydantic import BaseModel
 
-from lab.adapters.fake_gateway import FakeReply
 from lab.domain.aggregate import AggregationContext, MetricSpec
-from lab.domain.types import JSON, ChatRequest, LessonResults, SampleRecord, ScoreValue
+from lab.domain.types import (
+    JSON,
+    ChatRequest,
+    ChatResult,
+    FakeReply,
+    LessonResults,
+    Message,
+    SampleRecord,
+    ScoreValue,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 from lab.orchestration.context import PrepareContext, RunContext
 from lab.ports import DatasetFetcher
 
@@ -27,20 +38,27 @@ __all__ = [
     "JSON",
     "AggregationContext",
     "CallEstimate",
+    "ChatRequest",
+    "ChatResult",
     "Claim",
     "DatasetInfo",
     "DatasetSource",
+    "FakeReply",
     "FnVariant",
     "GatewayFeature",
     "InlineDataset",
     "LessonModule",
     "LessonResults",
+    "Message",
     "MetricSpec",
     "PrepareContext",
     "RunContext",
     "Sample",
     "SampleRecord",
     "Scores",
+    "ToolCall",
+    "ToolSpec",
+    "Usage",
     "Variant",
     "source_digest",
 ]
