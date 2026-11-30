@@ -22,5 +22,9 @@ export interface Track {
 export interface CatalogEntry {
   id: Id;
   status: LessonStatus;
+  /**
+   * One plain sentence for catalog cards; independent of the lesson file.
+   */
+  summary: string | null;
   title: string;
 }

@@ -176,7 +176,7 @@ classDiagram
 
 `?` marks a nullable field. Every key is always present in exported files (nulls are serialized, lists default to `[]`), so the TypeScript types have no optional (`?:`) properties.
 
-Catalog: `Catalog { schema_version, tracks: Track[] }`, `Track { id, title, summary | null, lessons: CatalogEntry[] }`, `CatalogEntry { id, title, status: ready | coming_soon }`. Array order is display order.
+Catalog: `Catalog { schema_version, tracks: Track[] }`, `Track { id, title, summary | null, lessons: CatalogEntry[] }`, `CatalogEntry { id, title, summary | null (≤ 240, one plain sentence for cards; not compared with the lesson file), status: ready | coming_soon }`. Array order is display order.
 
 Key conventions:
 - Ids match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`, at most 64 characters. JSON keys are `snake_case` in Python and TypeScript.

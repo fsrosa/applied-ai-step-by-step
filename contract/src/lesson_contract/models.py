@@ -275,6 +275,11 @@ class Lesson(ContractModel):
 class CatalogEntry(ContractModel):
     id: Id
     title: str = Field(min_length=3, max_length=80)
+    summary: str | None = Field(
+        default=None,
+        max_length=240,
+        description="One plain sentence for catalog cards; independent of the lesson file.",
+    )
     status: LessonStatus
 
 

@@ -9,16 +9,19 @@
         {
           "id": "structured-outputs-tool-calling",
           "title": "Structured outputs & tool calling",
+          "summary": "Move from prompt-only JSON to strict schemas, validation with retry and a tool-calling loop, measuring parse failures and correct calls at each step.",
           "status": "coming_soon"
         },
         {
           "id": "evals-llm-judge-ci",
           "title": "Evals: from dataset to regression in CI",
+          "summary": "Build an evaluation dataset, score answers with an LLM judge and fail the CI build when quality regresses.",
           "status": "coming_soon"
         },
         {
           "id": "observability-langfuse",
           "title": "Observability with Langfuse",
+          "summary": "Trace every model call, attribute cost and latency to each step and version prompts so changes can be compared.",
           "status": "coming_soon"
         }
       ]
@@ -31,11 +34,13 @@
         {
           "id": "chunking-ocr-ingestion",
           "title": "Chunking and document ingestion with OCR",
+          "summary": "Turn scanned and digital documents into searchable chunks and measure how chunking choices change retrieval quality.",
           "status": "coming_soon"
         },
         {
           "id": "rag-hybrid-rerank",
           "title": "RAG: naive to hybrid to rerank",
+          "summary": "Start with vector-only retrieval, add BM25 with reciprocal rank fusion, then a reranker, tracking recall, MRR and faithfulness.",
           "status": "coming_soon"
         }
       ]
@@ -48,11 +53,13 @@
         {
           "id": "langgraph-agent-hitl",
           "title": "LangGraph agent with human-in-the-loop",
+          "summary": "Build a LangGraph agent with explicit state and checkpoints that pauses for human approval before risky actions.",
           "status": "coming_soon"
         },
         {
           "id": "multi-agent-supervisor-mcp",
           "title": "Multi-agent with supervisor and MCP",
+          "summary": "Split work between a supervisor and specialised workers that reach their tools through MCP servers, and measure what the extra hops cost.",
           "status": "coming_soon"
         }
       ]
@@ -65,11 +72,13 @@
         {
           "id": "production-gateway",
           "title": "Gateway: fallback, cache and guardrails",
+          "summary": "Put an LLM gateway in front of the models to add fallback when a provider fails, response caching and input guardrails.",
           "status": "coming_soon"
         },
         {
           "id": "capstone-document-qa",
           "title": "Capstone: document Q&A, end to end",
+          "summary": "Combine ingestion, hybrid retrieval, evals and observability into one document question-answering assistant.",
           "status": "coming_soon"
         }
       ]

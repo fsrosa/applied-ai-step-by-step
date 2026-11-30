@@ -90,6 +90,30 @@ def test_publishing_a_lesson_writes_the_catalog_in_canonical_form() -> None:
     assert written.replace('"status": "ready"', '"status": "coming_soon"', 1) == text
 
 
+def test_a_catalog_entry_may_carry_a_one_line_summary_up_to_240_characters() -> None:
+    data = catalog_data()
+    data["tracks"][0]["lessons"][0]["summary"] = "x" * 240
+    assert Catalog.model_validate(data).tracks[0].lessons[0].summary == "x" * 240
+
+    data["tracks"][0]["lessons"][0]["summary"] = "x" * 241
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(data)
+
+
+def test_an_entry_without_a_summary_is_written_with_an_explicit_null() -> None:
+    catalog = Catalog.model_validate(catalog_data())
+    assert catalog.tracks[1].lessons[0].summary is None
+    assert '"summary": null,\n          "status"' in canonical_json(catalog)
+
+
+def test_every_v1_catalog_entry_has_a_summary_sentence() -> None:
+    catalog = Catalog.model_validate_json(
+        (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
+    )
+    for entry in (e for track in catalog.tracks for e in track.lessons):
+        assert entry.summary and entry.summary.endswith("."), entry.id
+
+
 def test_the_v1_catalog_lists_nine_upcoming_lessons_in_four_tracks() -> None:
     text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
     catalog = Catalog.model_validate_json(text)

@@ -155,8 +155,9 @@ Per-step values: `Step.metrics: dict[metric_id, float | None]`. **Exactly** the 
 ```text
 Catalog      { schema_version: Literal[1], tracks: list[Track] (≥ 1) }
 Track        { id, title ≤ 40, summary: str | None, lessons: list[CatalogEntry] (≥ 1) }
-CatalogEntry { id (lesson id), title, status: ready | coming_soon }
+CatalogEntry { id (lesson id), title, summary: str | None (≤ 240), status: ready | coming_soon }
 ```
+`summary` is one plain sentence for catalog cards (not Markdown), so `coming_soon` entries without a file read well. It is independent of the lesson's own `summary`: no cross-file rule compares them.
 Array order is display order; prev/next navigation flattens tracks in order. `title` is duplicated so `coming_soon` entries need no file; rule C3 keeps it consistent when a file exists. Proposed v1 catalog: `.planning/lesson-contract/example-catalog.json`.
 
 ---
