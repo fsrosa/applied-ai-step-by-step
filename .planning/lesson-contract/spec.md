@@ -163,9 +163,11 @@ Array order is display order; prev/next navigation flattens tracks in order. `ti
 
 ## 3. Validation Rules (Layer 1 derivers)
 
-Shape, types, enums, lengths and ranges are enforced by Pydantic field constraints. Everything below is a **pure deriver** in `contract/src/lesson_contract/rules.py` returning `list[Issue]` where `Issue = { code, path, message }` (`path` like `steps[3].scene.flows[1].path[2]`). Derivers never raise and never do I/O.
+Shape, types, enums, lengths and ranges are enforced by Pydantic field constraints. Everything below is a **pure deriver** in `contract/src/lesson_contract/rules.py` returning `list[Issue]` where `Issue = { code, path, message, file }` (`path` like `steps[3].scene.flows[1].path[2]`; `file` is `""` for single-document rules and set by cross-file rules and `check`). Derivers never raise and never do I/O.
 
-`Lesson` has a `model_validator(mode="after")` that calls `lesson_issues(lesson)` and raises a `ValueError` listing all issues, so the lab **cannot construct** an invalid lesson.
+`Lesson` has a `model_validator(mode="after")` that calls `lesson_issues(lesson, today)` and raises `ContractViolation` (a `ValueError` carrying `.issues`) listing all issues, so the lab **cannot construct** an invalid lesson. `today` comes from the validation context (`Lesson.model_validate(data, context={"today": date})`), defaulting to `date.today()`. `Catalog` does the same with `catalog_issues`.
+
+Issues raised while turning a file into a model (not rules, but reported by `check`/`fmt` with the same output format): `invalid_json` (malformed JSON), `invalid_shape` (a Pydantic field constraint, path from the error location), `catalog_missing` (`lessons/catalog.json` absent).
 
 **Lesson rules** (`lesson_issues(lesson) -> list[Issue]`):
 
@@ -193,7 +195,7 @@ Shape, types, enums, lengths and ranges are enforced by Pydantic field constrain
 
 (L12, L13, L18 were folded into Pydantic field constraints: badge count, id uniqueness lists, step count.)
 
-**Cross-file rules** (`repository_issues(catalog, lessons_by_id, lesson_errors_by_file, files) -> list[Issue]`, pure; inputs pre-loaded by the orchestrator):
+**Cross-file rules** (`repository_issues(catalog, lessons_by_file, lesson_errors_by_file, files) -> list[Issue]`, pure; inputs pre-loaded by the orchestrator and keyed by file name, e.g. `rag-hybrid-rerank.json`, so X3 can compare the stem with `lesson.id`):
 
 | Code | Rule |
 |---|---|
@@ -202,7 +204,7 @@ Shape, types, enums, lengths and ranges are enforced by Pydantic field constrain
 | C3 `catalog_title_mismatch` | If the file exists, catalog `title` equals lesson `title`. |
 | C4 `orphan_lesson_file` | Every `lessons/*.json` except `catalog.json` is listed in the catalog. A `coming_soon` entry may have a file (preview), which must still validate. |
 | X3 `lesson_id_filename_mismatch` | File stem equals `lesson.id`. |
-| X4 `not_canonical` | File bytes equal the canonical serialization (`model_dump_json(indent=2)` + `\n`). Fix with `lesson-contract fmt`. Guarantees every key is present and diffs stay reviewable. |
+| X4 `not_canonical` | File bytes equal the canonical serialization (`model_dump_json(indent=2)` + `\n`). Fix with `lesson-contract fmt`. Guarantees every key is present and diffs stay reviewable. `Lesson` normalizes each step's `metrics` keys to the declared metric order on validation (a dict would otherwise keep whatever order the author used, and `fmt` could not restore it). |
 
 **Generated-artifact rules** (in `check`):
 
@@ -225,8 +227,11 @@ uv run --project contract lesson-contract schema --out contract/schema
 # Generate TypeScript types from the committed schemas
 npm --prefix contract ci
 npm --prefix contract run gen:ts
-#   "gen:ts": "json2ts -i schema/lesson.schema.json -o ts/lesson.ts --bannerComment \"$BANNER\"
-#             && json2ts -i schema/catalog.schema.json -o ts/catalog.ts --bannerComment \"$BANNER\""
+#   "gen:ts": "json2ts --ignoreMinAndMaxItems -i schema/lesson.schema.json -o ts/lesson.ts --bannerComment \"<banner>\"
+#             && json2ts --ignoreMinAndMaxItems -i schema/catalog.schema.json -o ts/catalog.ts --bannerComment \"<banner>\""
+#   --ignoreMinAndMaxItems: without it json2ts turns minItems/maxItems into tuple unions
+#   (steps: [Step, Step, Step] | [Step, Step, Step, Step] | ...), unusable for the site.
+npm --prefix contract run typecheck   # tsc --noEmit --strict on the generated types (typescript pinned)
 
 # Validate everything (lessons, catalog, cross-file rules, canonical form, schema freshness)
 uv run --project contract lesson-contract check --lessons lessons --schema contract/schema
@@ -238,24 +243,36 @@ uv run --project contract lesson-contract fmt lessons
 Root `Makefile` wrappers (single entry points for humans and CI):
 
 ```make
-contract-gen:   ## regenerate schema + TS
+contract/node_modules: contract/package.json contract/package-lock.json
+	npm --prefix contract ci
+
+contract-gen: contract/node_modules  ## regenerate schema + TS
 	uv run --project contract lesson-contract schema --out contract/schema
 	npm --prefix contract run gen:ts
 
-contract-check: ## CI gate; fails on stale generated files or invalid lessons
-	uv run --project contract pytest -q
+contract-lint: ## ruff + mypy --strict on contract/
+	cd contract && uv run ruff check . && uv run ruff format --check . && uv run mypy
+
+contract-check: contract/node_modules ## CI gate; fails on stale generated files or invalid lessons
+	uv run --project contract pytest -q contract/tests
+	$(MAKE) contract-lint
 	uv run --project contract lesson-contract check --lessons lessons --schema contract/schema
 	$(MAKE) contract-gen
+	npm --prefix contract run typecheck
 	git diff --exit-code -- contract/schema contract/ts
 ```
+
+(`pytest` gets an explicit `contract/tests` path: run from the repo root without one it would also collect other packages' tests, e.g. `lab/`.)
 
 CI: `.github/workflows/contract.yml` runs `make contract-check` on every push and PR touching `contract/**`, `lessons/**`, `Makefile`, or the workflow file. Exit code non-zero on any issue; output is one line per issue: `<file>: <code> at <path>: <message>`.
 
 Schema generation details:
 - `Lesson.model_json_schema(mode="serialization")` with a custom `GenerateJsonSchema` subclass that drops per-property `title` keys (otherwise `json2ts` emits a named alias per property, e.g. `export type Label = string`). Model-level titles stay, so TS gets `Lesson`, `Step`, `Entity`, …
+- The same subclass drops `default` keys: in the serialization schema every key is required anyway, and `json2ts` inlines a `$ref` that has a sibling `default` instead of using the named type.
+- Enums are PEP 695 `type` aliases over `Literal[...]` (`type EntityKind = Literal[...]`), so the schema has named `$defs` and TS gets named unions (`EntityKind`, `Chapter`, `FlowKind`, `Id`, …) while the lab can pass plain strings that mypy still checks.
 - Output is `json.dumps(schema, indent=2, sort_keys=True) + "\n"` for byte-stable diffs. Each schema gets `$id` (`https://github.com/fsrosa/applied-ai-step-by-step/contract/schema/lesson.schema.json`) and `$schema` (draft 2020-12).
 
-Site consumption (site-side, documented here for alignment): `import type { Lesson } from "@contract/lesson"` via a tsconfig path alias to `../contract/ts/*`; lesson JSON is read at build time from `../lessons/`. The site trusts `check`; it does not re-validate at runtime.
+Site consumption (site-side, documented here for alignment): `import type { Lesson } from "@contract/lesson"` via a tsconfig path alias to `../contract/ts/*` (or a relative import of `contract/ts/lesson.ts` / `contract/ts/catalog.ts`; no build step); lesson JSON is read at build time from `../lessons/`. The site trusts `check`; it does not re-validate at runtime.
 
 ---
 
@@ -277,9 +294,11 @@ Site consumption (site-side, documented here for alignment): `import type { Less
   - `contract/src/lesson_contract/rules.py`: `lesson_issues(lesson, today) -> list[Issue]`, `catalog_issues(catalog) -> list[Issue]`, `repository_issues(...) -> list[Issue]`, `canonical_json(model) -> str`, `is_canonical(text, model) -> bool`.
   - `contract/src/lesson_contract/issues.py`: `Issue` dataclass and code constants.
   - `contract/src/lesson_contract/schema_gen.py`: `build_schemas() -> dict[str, str]` (filename → serialized schema text). Pure: models in, strings out.
+  - `contract/src/lesson_contract/authoring.py`: thin constructors for the lab (`entity`, `badge`, `link`, `flow`, `sequence`, `group`, `scene`, `step`, `added`/`updated`/`removed`, `callout`, `code`, `measured`, `evolve`). Each returns a validated model; no rules or defaults of its own.
 - **Layer 2: Orchestration**
+  - `contract/src/lesson_contract/parsing.py`: `parse_document(model, text, today) -> (model | None, list[Issue])`; converts Pydantic errors into issues (rule issues unwrapped from `ContractViolation`, others as `invalid_json` / `invalid_shape`).
   - `contract/src/lesson_contract/check.py`: `run_check(lessons_dir, schema_dir, today) -> list[Issue]`. Loads files via adapter, parses each (collecting parse errors per file instead of stopping), calls derivers, compares `build_schemas()` to committed files (G1).
-  - `contract/src/lesson_contract/fmt.py`: `run_fmt(lessons_dir) -> list[Path]` rewrites non-canonical valid files.
+  - `contract/src/lesson_contract/fmt.py`: `run_fmt(lessons_dir, today) -> FmtResult(rewritten: list[Path], issues: list[Issue])` rewrites non-canonical valid files and reports the invalid ones it left untouched.
 - **Layer 3: Adapters**
   - `contract/src/lesson_contract/fs.py`: read lesson/catalog files, list `lessons/*.json`, write schema files. No rules here.
 - **Layer 4: Entrypoints**
@@ -287,20 +306,20 @@ Site consumption (site-side, documented here for alignment): `import type { Less
   - `Makefile` targets `contract-gen`, `contract-check`.
   - `.github/workflows/contract.yml`.
   - `contract/package.json` scripts `gen:ts`.
-- **Public Python API for `lab/`:** `from lesson_contract import Lesson, Step, Scene, Entity, Link, Flow, MetricDef, Provenance, Catalog, canonical_json`. The lab builds models (with its own authoring helpers, like the reference's constructors) and writes `canonical_json(lesson)`.
+- **Public Python API for `lab/`:** `from lesson_contract import Lesson, Step, Scene, Entity, Link, Flow, MetricDef, Provenance, Catalog, canonical_json` (plus every other model, `Issue`, `ContractViolation` and the rule derivers). The lab builds models with `lesson_contract.authoring` and writes `canonical_json(lesson)`.
 
 ## 7. Files Impacted
 
 - **Files to Modify:**
-  - `.gitignore`: add `contract/node_modules/`, `.venv/`, `__pycache__/` if missing.
+  - `.gitignore`: add `contract/node_modules/`, `.venv/`, `__pycache__/` if missing (already covered by the generic `node_modules/`, `.venv/`, `__pycache__/` patterns; no change needed).
   - `README.md`: one paragraph on the contract and `make contract-check`.
 - **Files to Create:**
-  - `contract/pyproject.toml` (package `lesson-contract`, deps `pydantic>=2.9,<3`; dev deps `pytest`, `ruff`, `mypy`; script `lesson-contract`).
-  - `contract/src/lesson_contract/{__init__,models,issues,rules,schema_gen,check,fmt,fs,cli}.py`.
+  - `contract/pyproject.toml` (package `lesson-contract`, deps `pydantic>=2.9,<3`; dev deps `pytest`, `jsonschema`, `ruff`, `mypy`; script `lesson-contract`), `contract/.python-version` (3.12), `contract/README.md`, `contract/uv.lock`.
+  - `contract/src/lesson_contract/{__init__,models,issues,rules,schema_gen,authoring,parsing,check,fmt,fs,cli}.py`.
   - `contract/schema/lesson.schema.json`, `contract/schema/catalog.schema.json` (generated).
-  - `contract/package.json`, `contract/package-lock.json`, `contract/ts/lesson.ts`, `contract/ts/catalog.ts` (generated).
+  - `contract/package.json` (pinned `json-schema-to-typescript`, `typescript`), `contract/package-lock.json`, `contract/ts/lesson.ts`, `contract/ts/catalog.ts` (generated).
   - `contract/fixtures/structured-outputs-tool-calling.example.json` (from `.planning/lesson-contract/example-lesson.json`, kept valid by tests).
-  - `contract/tests/test_lesson_rules.py`, `test_catalog_rules.py`, `test_repository_rules.py`, `test_schema_gen.py`, `test_check.py`, `conftest.py` (fixture builders).
+  - `contract/tests/test_lesson_rules.py`, `test_catalog_rules.py`, `test_repository_rules.py`, `test_schema_gen.py`, `test_check.py`, `test_authoring.py`, `conftest.py` (fixture builders).
   - `lessons/catalog.json` (v1 catalog, all `coming_soon` until the lab produces real data).
   - `Makefile`, `.github/workflows/contract.yml`.
   - `docs/architecture/contract/lesson-contract.md` (promoted from `architecture.md` + §5 replay semantics).

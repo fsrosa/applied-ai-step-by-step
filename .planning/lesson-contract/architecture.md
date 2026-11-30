@@ -169,9 +169,9 @@ stateDiagram-v2
 ```mermaid
 flowchart TB
     L4["Layer 4 · cli.py, Makefile, CI workflow, package.json scripts"]
-    L2["Layer 2 · check.py (run_check), fmt.py (run_fmt)"]
+    L2["Layer 2 · check.py (run_check), fmt.py (run_fmt), parsing.py"]
     L3["Layer 3 · fs.py (read lessons, list files, write schema)"]
-    L1["Layer 1 · models.py, rules.py, issues.py, schema_gen.py (pure)"]
+    L1["Layer 1 · models.py, rules.py, issues.py, schema_gen.py, authoring.py (pure)"]
     L4 --> L2
     L2 --> L3
     L2 --> L1
