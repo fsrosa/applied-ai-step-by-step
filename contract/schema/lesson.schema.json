@@ -1,0 +1,855 @@
+{
+  "$defs": {
+    "Badge": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "tone": {
+          "$ref": "#/$defs/BadgeTone"
+        }
+      },
+      "required": [
+        "text",
+        "tone"
+      ],
+      "title": "Badge",
+      "type": "object"
+    },
+    "BadgeTone": {
+      "enum": [
+        "neutral",
+        "info",
+        "good",
+        "warning",
+        "bad"
+      ],
+      "type": "string"
+    },
+    "Better": {
+      "enum": [
+        "up",
+        "down"
+      ],
+      "type": "string"
+    },
+    "Callout": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/CalloutKind"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "title": "Callout",
+      "type": "object"
+    },
+    "CalloutKind": {
+      "enum": [
+        "insight",
+        "tip",
+        "warning"
+      ],
+      "type": "string"
+    },
+    "Change": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/ChangeOp"
+        },
+        "text": {
+          "maxLength": 80,
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "text"
+      ],
+      "title": "Change",
+      "type": "object"
+    },
+    "ChangeOp": {
+      "enum": [
+        "add",
+        "remove",
+        "update"
+      ],
+      "type": "string"
+    },
+    "Chapter": {
+      "enum": [
+        "problem",
+        "technique",
+        "tradeoff",
+        "recap"
+      ],
+      "type": "string"
+    },
+    "CodeLanguage": {
+      "enum": [
+        "python",
+        "typescript",
+        "json",
+        "yaml",
+        "bash",
+        "sql",
+        "text"
+      ],
+      "type": "string"
+    },
+    "CodeSnippet": {
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "$ref": "#/$defs/CodeLanguage"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "source",
+        "caption"
+      ],
+      "title": "CodeSnippet",
+      "type": "object"
+    },
+    "DatasetRef": {
+      "additionalProperties": false,
+      "properties": {
+        "license": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sample_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "license",
+        "subset",
+        "sample_size"
+      ],
+      "title": "DatasetRef",
+      "type": "object"
+    },
+    "Entity": {
+      "additionalProperties": false,
+      "properties": {
+        "badges": {
+          "items": {
+            "$ref": "#/$defs/Badge"
+          },
+          "maxItems": 3,
+          "type": "array"
+        },
+        "col": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "label": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "row": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/EntityStatus"
+        },
+        "sublabel": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "sublabel",
+        "col",
+        "row",
+        "status",
+        "badges"
+      ],
+      "title": "Entity",
+      "type": "object"
+    },
+    "EntityKind": {
+      "enum": [
+        "client",
+        "human",
+        "service",
+        "llm",
+        "agent",
+        "tool",
+        "mcp_server",
+        "gateway",
+        "cache",
+        "guardrail",
+        "validator",
+        "retriever",
+        "search_index",
+        "vector_db",
+        "database",
+        "embedder",
+        "reranker",
+        "processor",
+        "ocr",
+        "document",
+        "dataset",
+        "evaluator",
+        "observability",
+        "checkpointer",
+        "queue",
+        "generic"
+      ],
+      "type": "string"
+    },
+    "EntityStatus": {
+      "enum": [
+        "idle",
+        "active",
+        "warning",
+        "error",
+        "muted"
+      ],
+      "type": "string"
+    },
+    "Flow": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "$ref": "#/$defs/FlowKind"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "kind",
+        "label",
+        "payload",
+        "order",
+        "duration_ms"
+      ],
+      "title": "Flow",
+      "type": "object"
+    },
+    "FlowKind": {
+      "enum": [
+        "request",
+        "response",
+        "error",
+        "event"
+      ],
+      "type": "string"
+    },
+    "Goal": {
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/Id"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "step"
+      ],
+      "title": "Goal",
+      "type": "object"
+    },
+    "Group": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "label": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "members"
+      ],
+      "title": "Group",
+      "type": "object"
+    },
+    "Id": {
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
+      "type": "string"
+    },
+    "Layout": {
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 12,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rows": {
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ],
+      "title": "Layout",
+      "type": "object"
+    },
+    "Level": {
+      "enum": [
+        "beginner",
+        "intermediate",
+        "advanced"
+      ],
+      "type": "string"
+    },
+    "Link": {
+      "additionalProperties": false,
+      "properties": {
+        "arrow": {
+          "$ref": "#/$defs/LinkArrow"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/Id"
+        },
+        "style": {
+          "$ref": "#/$defs/LinkStyle"
+        },
+        "target": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "label",
+        "style",
+        "arrow"
+      ],
+      "title": "Link",
+      "type": "object"
+    },
+    "LinkArrow": {
+      "enum": [
+        "end",
+        "both",
+        "none"
+      ],
+      "type": "string"
+    },
+    "LinkStyle": {
+      "enum": [
+        "solid",
+        "dashed",
+        "muted",
+        "broken"
+      ],
+      "type": "string"
+    },
+    "Measurement": {
+      "additionalProperties": false,
+      "properties": {
+        "sample_size": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "variant": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "variant",
+        "sample_size"
+      ],
+      "title": "Measurement",
+      "type": "object"
+    },
+    "MetricDef": {
+      "additionalProperties": false,
+      "properties": {
+        "better": {
+          "$ref": "#/$defs/Better"
+        },
+        "description": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/MetricFormat"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "label": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "precision": {
+          "maximum": 6,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "description",
+        "format",
+        "precision",
+        "unit",
+        "better"
+      ],
+      "title": "MetricDef",
+      "type": "object"
+    },
+    "MetricFormat": {
+      "enum": [
+        "integer",
+        "decimal",
+        "percent",
+        "duration_ms",
+        "usd"
+      ],
+      "type": "string"
+    },
+    "ModelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "name"
+      ],
+      "title": "ModelRef",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "datasets": {
+          "items": {
+            "$ref": "#/$defs/DatasetRef"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "lab_commit": {
+          "pattern": "^[0-9a-f]{7,40}$",
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelRef"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placeholder": {
+          "type": "boolean"
+        },
+        "run_date": {
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "placeholder",
+        "run_date",
+        "lab_commit",
+        "models",
+        "datasets",
+        "notes"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Scene": {
+      "additionalProperties": false,
+      "properties": {
+        "entities": {
+          "items": {
+            "$ref": "#/$defs/Entity"
+          },
+          "type": "array"
+        },
+        "flows": {
+          "items": {
+            "$ref": "#/$defs/Flow"
+          },
+          "type": "array"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/Group"
+          },
+          "type": "array"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/Link"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entities",
+        "links",
+        "flows",
+        "groups"
+      ],
+      "title": "Scene",
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        },
+        "callout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Callout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Change"
+          },
+          "maxItems": 6,
+          "type": "array"
+        },
+        "chapter": {
+          "$ref": "#/$defs/Chapter"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSnippet"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "in_production": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "measurement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Measurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metrics": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "scene": {
+          "$ref": "#/$defs/Scene"
+        },
+        "short": {
+          "maxLength": 20,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "type": "string"
+        },
+        "trace_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "short",
+        "chapter",
+        "title",
+        "body",
+        "callout",
+        "changes",
+        "code",
+        "in_production",
+        "metrics",
+        "measurement",
+        "trace_url",
+        "scene"
+      ],
+      "title": "Step",
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/fsrosa/applied-ai-step-by-step/contract/schema/lesson.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "goals": {
+      "items": {
+        "$ref": "#/$defs/Goal"
+      },
+      "maxItems": 6,
+      "minItems": 1,
+      "type": "array"
+    },
+    "id": {
+      "$ref": "#/$defs/Id"
+    },
+    "layout": {
+      "$ref": "#/$defs/Layout"
+    },
+    "level": {
+      "$ref": "#/$defs/Level"
+    },
+    "metrics": {
+      "items": {
+        "$ref": "#/$defs/MetricDef"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
+    },
+    "minutes": {
+      "maximum": 60,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "maxItems": 12,
+      "minItems": 3,
+      "type": "array"
+    },
+    "summary": {
+      "maxLength": 240,
+      "minLength": 10,
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 80,
+      "minLength": 3,
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "summary",
+    "level",
+    "minutes",
+    "layout",
+    "metrics",
+    "goals",
+    "steps",
+    "provenance"
+  ],
+  "title": "Lesson",
+  "type": "object"
+}

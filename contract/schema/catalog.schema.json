@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "CatalogEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "status": {
+          "$ref": "#/$defs/LessonStatus"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 3,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "title": "CatalogEntry",
+      "type": "object"
+    },
+    "Id": {
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
+      "type": "string"
+    },
+    "LessonStatus": {
+      "enum": [
+        "ready",
+        "coming_soon"
+      ],
+      "type": "string"
+    },
+    "Track": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "lessons": {
+          "items": {
+            "$ref": "#/$defs/CatalogEntry"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "maxLength": 40,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "lessons"
+      ],
+      "title": "Track",
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/fsrosa/applied-ai-step-by-step/contract/schema/catalog.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "tracks": {
+      "items": {
+        "$ref": "#/$defs/Track"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "tracks"
+  ],
+  "title": "Catalog",
+  "type": "object"
+}

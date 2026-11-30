@@ -1,0 +1,16 @@
+{
+  "name": "lesson-contract-ts",
+  "private": true,
+  "description": "Generates contract/ts/*.ts from contract/schema/*.schema.json. Types only; no runtime code.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "gen:ts": "json2ts --ignoreMinAndMaxItems -i schema/lesson.schema.json -o ts/lesson.ts --bannerComment \"/* Generated from contract/schema/lesson.schema.json by json-schema-to-typescript. Do not edit: run make contract-gen. */\" && json2ts --ignoreMinAndMaxItems -i schema/catalog.schema.json -o ts/catalog.ts --bannerComment \"/* Generated from contract/schema/catalog.schema.json by json-schema-to-typescript. Do not edit: run make contract-gen. */\"",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck ts/lesson.ts ts/catalog.ts"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "5.9.3"
+  }
+}
