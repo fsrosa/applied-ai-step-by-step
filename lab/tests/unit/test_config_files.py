@@ -17,7 +17,8 @@ from lab.domain.models import upstream_id
 
 DECISIONS = {
     "chat-small": "deepseek-v4.1-flash",
-    "chat-small-backup": "glm-5.3-flash",
+    "chat-small-backup": "google/gemini-3.1-flash-lite",
+    "chat-alt": "google/gemini-3.1-flash-lite",
     "chat-large": "kimi-k3.1-pro",
     "chat-large-backup": "gpt-6-luna",
     "judge": "gpt-6-luna",
@@ -34,6 +35,14 @@ def test_alias_table_matches_the_decisions() -> None:
     models = _settings().models
     assert {a: models.aliases[a].expected_upstream for a in DECISIONS} == DECISIONS
     assert models.aliases["embed"].dimensions == 1024
+
+
+def test_only_the_gemini_aliases_need_the_openrouter_key() -> None:
+    aliases = _settings().models.aliases
+    assert {a for a, c in aliases.items() if c.provider == "openrouter"} == {
+        "chat-small-backup",
+        "chat-alt",
+    }
 
 
 def test_every_upstream_has_a_price() -> None:

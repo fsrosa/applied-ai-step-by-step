@@ -1,12 +1,13 @@
 # Model roles -> LiteLLM aliases; alias -> expected upstream model id.
 # The alias table must equal .planning/decisions.md and infra/litellm/config.yaml.
 # `lab doctor` fails when /model/info resolves an alias to a different upstream.
+# `provider` names the key the gateway needs (opencode: OPENCODE_API_KEY, openrouter: OPENROUTER_API_KEY).
 # Lesson code only references roles. Capability flags start optimistic; `lab doctor --probe`
 # measures them.
 
 [roles]
 generator = "chat-small"
-generator_alt = "chat-small-backup"   # second model for comparisons
+generator_alt = "chat-alt"            # different model family (Gemini via OpenRouter) for comparisons
 generator_large = "chat-large"        # only agents, supervisor, capstone
 judge = "judge"
 embedder = "embed"
@@ -18,8 +19,18 @@ supports_seed = true
 supports_json_schema_strict = true
 rpm = 60
 
-[aliases.chat-small-backup]
-expected_upstream = "glm-5.3-flash"
+[aliases.chat-small-backup]               # lesson-8 fallback target (cross-provider)
+expected_upstream = "google/gemini-3.1-flash-lite"
+provider = "openrouter"
+supports_seed = true
+supports_json_schema_strict = true
+rpm = 30
+
+[aliases.chat-alt]
+expected_upstream = "google/gemini-3.1-flash-lite"
+provider = "openrouter"
+supports_seed = true
+supports_json_schema_strict = true
 rpm = 30
 
 [aliases.chat-large]

@@ -8,9 +8,12 @@ from pydantic import Field
 
 from lab.domain.types import BudgetLimits, Record
 
+type Provider = Literal["opencode", "openrouter"]
+
 
 class AliasConfig(Record):
     expected_upstream: str
+    provider: Provider = "opencode"  # whose API key the gateway needs for this alias
     supports_seed: bool = False
     supports_json_schema_strict: bool = False
     rpm: int | None = None
