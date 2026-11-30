@@ -41,4 +41,20 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
 - **Inline Markdown grammar** is the one in contract spec §2.7 (flat tokens, backslash escapes, no nesting, unmatched markers literal). The site's TS tokenizer must match `contract/fixtures/markdown-vectors.json`; the site plan's nested-formatting proposal is superseded.
 - **Formatting in TS** must follow contract spec §5.4 (string-based half-up, never `toFixed`) and pass `contract/fixtures/format-vectors.json`.
 - **Contract issues have severity.** The lab's export must fail only on `issue.is_error`; warnings (e.g. `link_crosses_entity`) are printed and should be fixed in authored layouts before publishing.
+
+## Lesson-plan decisions (wave 2)
+
+- **Prices:** measure and record the prices in effect on the run date (DeepSeek promo included); `pricing.toml` carries list prices too. Sample sizes are sized by a probe to fit the per-lesson cap; if the promo ends, re-estimate and shrink samples rather than switch models. Prose states sample sizes.
+- **Reasoning:** reasoning is OFF for every measured call unless a lesson step is explicitly about it. Per-alias request extras in the gateway/lab config plus a `lab doctor` probe asserting zero reasoning tokens (lesson 1-5 CR-L2).
+- **`chat-small-backup` is `glm-5.3-flash`** (user decision). Lesson 8 keeps the fallback story with it; the "backup is pricier" angle is dropped. `muse-wonder-1.0` is not used anywhere.
+- **`chat-large` unused** in lessons 1-5 and 9 is fine. Use it only where a plan shows the small model fails a genuinely complex step.
+- **Docling:** approved as an opt-in compose profile `ocr` (docling-serve-cpu with RapidOCR), shared by lessons 3 and 9, needed only for one-off ingestion. If Docker memory is tight, `make ocr-up` stops the Langfuse stack and TEI first, and `ocr-down` restores them.
+- **Lesson 3:** add more image-only/scanned pages (CPU time only) so the OCR step has an honest, visible effect; if the gain is still small, the prose says so.
+- **Capstone:** ingest arXiv PDFs with the planned automatic fallback to Qasper text; keep the 50/50 answerable/unanswerable split and state that it overstates real prevalence.
+- **Ragas:** pin the current Ragas release and use its current answer metric (`FactualCorrectness` if `AnswerCorrectness` is legacy). DeepEval pinned for lesson 4.
+- **Lesson 4:** SummEval label cut (5.0 vs <= 3.0) accepted and disclosed; rerun at temperature 0; G-Eval without logprob weighting. Cassettes may include SummEval text (MIT, mteb/summeval).
+- **Lesson 5:** prefer LiteLLM-created generations linked to prompt versions if the 1-hour spike works, else app-created generations with the gateway callback disabled via env switch for that run. If accuracy rises with prompt v2, the tradeoff framing is fine.
+- **Lessons 6-7:** scripted reviewer is acceptable when the prose discloses it; 12 tasks (lesson 6) and 16-24 goals (lesson 7) are fine.
+- **Lesson 8:** LLM classifier runs in the app and its cost counts; rate limits explained, not measured; population change between traffic and guard steps is stated in prose. If the "never answers" address refuses inside Docker, add a tiny stub service.
+- **Trace links:** `trace_url` stays null until a public Langfuse exists.
 - **Docker Desktop memory:** must be ≥ 10 GiB before running the full stack (user action).
