@@ -167,10 +167,10 @@ def tracer(s: Settings) -> Tracer:
     return NoopTracer()
 
 
-def _pg_store(url: str, name: str, dim: int) -> VectorStore:
+def _pg_store(url: str, name: str, dim: int, *, exact: bool = False) -> VectorStore:
     from lab.adapters.pgvector_store import PgVectorStore
 
-    return PgVectorStore(url, name, dim)
+    return PgVectorStore(url, name, dim, exact=exact)
 
 
 def live_deps(

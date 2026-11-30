@@ -28,6 +28,7 @@ from lab.ports import (
     TokenCounter,
     Tracer,
     VectorStore,
+    VectorStoreFactory,
 )
 
 MEASUREMENT_VERSION = "1"
@@ -35,7 +36,7 @@ MEASUREMENT_VERSION = "1"
 __all__ = ["ConfigError", "Deps", "VariantPlan", "lesson_roles", "plan_variants"]
 
 
-def _memory_store(name: str, dim: int) -> VectorStore:
+def _memory_store(name: str, dim: int, *, exact: bool = False) -> VectorStore:
     from lab.adapters.memory_store import InMemoryVectorStore
 
     return InMemoryVectorStore(dim)
@@ -63,7 +64,7 @@ class Deps:
     embeddings: EmbeddingBackend | None = None
     reranker: RerankBackend | None = None
     tracer: Tracer = field(default_factory=NoopTracer)
-    vector_store: Callable[[str, int], VectorStore] = _memory_store
+    vector_store: VectorStoreFactory = _memory_store
     keyword_index: Callable[[], KeywordIndex] = _bm25
     run_lock: Callable[[], AbstractContextManager[None]] = nullcontext
     # live mode: alias -> upstream id as the gateway reports it (already normalised)

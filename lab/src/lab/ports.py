@@ -60,6 +60,7 @@ __all__ = [
     "TransportError",
     "VectorItem",
     "VectorStore",
+    "VectorStoreFactory",
 ]
 
 
@@ -159,6 +160,13 @@ class VectorStore(Protocol):
     async def search(
         self, vector: Sequence[float], k: int, where: Mapping[str, JSON] | None = None
     ) -> list[Hit]: ...
+
+
+class VectorStoreFactory(Protocol):
+    """`exact=True`: no approximate index, every search scans all rows, so `k` rows (and all
+    rows matching `where`) come back. Recall@k over a deep top-k needs it."""
+
+    def __call__(self, name: str, dim: int, *, exact: bool = False) -> VectorStore: ...
 
 
 class KeywordIndex(Protocol):
