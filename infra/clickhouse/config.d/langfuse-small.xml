@@ -1,0 +1,28 @@
+<!--
+  Small-VPS tuning for Langfuse's ClickHouse (container limit 2 GB).
+  ClickHouse reads the cgroup limit as "physical RAM", so 0.75 caps the server near 1.5 GB.
+  system.*_log tables grow without bound by default (the main disk-growth cause per Langfuse docs):
+  every log below gets a 7-day TTL. Keys checked against the 26.3.62.3 default config.xml (spike V1).
+  opentelemetry_span_log is left out: its default config sets <engine>, which forbids a separate <ttl>
+  (ClickHouse refuses to start), and Langfuse never writes to it.
+-->
+<clickhouse>
+    <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>268435456</mark_cache_size>
+    <index_mark_cache_size>67108864</index_mark_cache_size>
+    <uncompressed_cache_size>268435456</uncompressed_cache_size>
+
+    <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>
+    <query_thread_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_thread_log>
+    <query_views_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_views_log>
+    <query_metric_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_metric_log>
+    <trace_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></trace_log>
+    <part_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></part_log>
+    <text_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></text_log>
+    <metric_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></metric_log>
+    <error_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></error_log>
+    <asynchronous_metric_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></asynchronous_metric_log>
+    <processors_profile_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></processors_profile_log>
+    <background_schedule_pool_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></background_schedule_pool_log>
+    <blob_storage_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></blob_storage_log>
+</clickhouse>

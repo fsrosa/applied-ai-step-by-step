@@ -1,0 +1,316 @@
+# Self-hosted services for the lab. Run through `make infra-*` (see infra/README.md), which passes
+# --env-file .env (repo root) and --project-directory infra. Every host port binds 127.0.0.1.
+# Langfuse wiring follows the official langfuse/langfuse docker-compose.yml at tag v4.88.0,
+# minus langfuse-ai-gateway (LiteLLM is the only gateway).
+name: applied-ai
+
+x-defaults: &defaults
+  restart: unless-stopped
+  networks: [applied-ai]
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL}
+  DATABASE_URL: postgresql://postgres:${LANGFUSE_DB_PASSWORD}@langfuse-postgres:5432/postgres
+  SALT: ${LANGFUSE_SALT}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
+  TELEMETRY_ENABLED: "false"
+  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD}
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD}
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD}
+  NODE_OPTIONS: --max-old-space-size=1024
+
+x-langfuse-depends-on: &langfuse-depends-on
+  langfuse-postgres: { condition: service_healthy }
+  langfuse-clickhouse: { condition: service_healthy }
+  langfuse-redis: { condition: service_healthy }
+  langfuse-minio: { condition: service_healthy }
+
+services:
+  init-perms:
+    image: alpine:3.24.4
+    networks: [applied-ai]
+    restart: "no"
+    # ClickHouse runs as 101, Chainguard MinIO as 65532 (both checked in spike V1).
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /data/langfuse-postgres /data/langfuse-clickhouse /data/langfuse-clickhouse-logs
+        /data/langfuse-redis /data/langfuse-minio /data/lab-postgres /data/tei-models &&
+        chown -R 101:101 /data/langfuse-clickhouse /data/langfuse-clickhouse-logs &&
+        chown -R 65532:65532 /data/langfuse-minio
+    volumes:
+      - ./data:/data
+
+  langfuse-web:
+    <<: *defaults
+    image: langfuse/langfuse:4.88.0
+    depends_on: *langfuse-depends-on
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
+      AUTH_DISABLE_SIGNUP: ${LANGFUSE_AUTH_DISABLE_SIGNUP:-false}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: ${LANGFUSE_MINIO_PUBLIC_URL}
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID}
+      LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID}
+      LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-}
+      LANGFUSE_INIT_PROJECT_RETENTION: ${LANGFUSE_INIT_PROJECT_RETENTION:-}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/public/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+    deploy: { resources: { limits: { memory: 1536m } } }
+
+  langfuse-worker:
+    <<: *defaults
+    image: langfuse/langfuse-worker:4.88.0
+    depends_on: *langfuse-depends-on
+    ports: ["127.0.0.1:3030:3030"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3030/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+    deploy: { resources: { limits: { memory: 1536m } } }
+
+  langfuse-postgres:
+    <<: *defaults
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD}
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes: ["./data/langfuse-postgres:/var/lib/postgresql/data"]
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  langfuse-clickhouse:
+    <<: *defaults
+    image: clickhouse/clickhouse-server:26.3.62.3
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD}
+      TZ: UTC
+    volumes:
+      - ./data/langfuse-clickhouse:/var/lib/clickhouse
+      - ./data/langfuse-clickhouse-logs:/var/log/clickhouse-server
+      - ./clickhouse/config.d/langfuse-small.xml:/etc/clickhouse-server/config.d/langfuse-small.xml:ro
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy: { resources: { limits: { memory: 2g } } }
+
+  langfuse-redis:
+    <<: *defaults
+    image: redis:7.4.12
+    command: ["--requirepass", "${LANGFUSE_REDIS_PASSWORD}", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDISCLI_AUTH: ${LANGFUSE_REDIS_PASSWORD}
+    volumes: ["./data/langfuse-redis:/data"]
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  langfuse-minio:
+    <<: *defaults
+    # Chainguard's free tier only ships `latest`, so the image is pinned by digest (latest on 2026-11-30).
+    image: cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD}
+    ports: ["127.0.0.1:9090:9000"]
+    volumes: ["./data/langfuse-minio:/data"]
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  lab-postgres:
+    <<: *defaults
+    image: pgvector/pgvector:0.8.7-pg16
+    environment:
+      POSTGRES_USER: ${LAB_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${LAB_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${LAB_POSTGRES_DB}
+      TZ: UTC
+      PGTZ: UTC
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - ./data/lab-postgres:/var/lib/postgresql/data
+      # Runs only when the data dir is empty (first start or after `make infra-reset`).
+      - ./postgres-lab/init:/docker-entrypoint-initdb.d:ro
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    deploy: { resources: { limits: { memory: 1g } } }
+
+  litellm:
+    <<: *defaults
+    image: ghcr.io/berriai/litellm:v1.111.1
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    ports: ["127.0.0.1:4000:4000"]
+    environment:
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENCODE_BASE_URL: ${OPENCODE_BASE_URL}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_CACHE_REDIS_PASSWORD: ${LITELLM_CACHE_REDIS_PASSWORD}
+      LITELLM_DEMO_PRIMARY_API_BASE: ${LITELLM_DEMO_PRIMARY_API_BASE}
+      # Internal URL: the laptop-side LANGFUSE_HOST (localhost) is wrong inside the container.
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LITELLM_OTEL_V2: "true"
+      LITELLM_OTEL_LANGFUSE_SPAN_SCOPE: llm_only
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: span_only
+      LITELLM_TELEMETRY: "False"
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+      # Reserved for lesson 8 guardrails.
+      - ./litellm/guardrails:/app/guardrails:ro
+    # Not on langfuse-web: the gateway must serve even when tracing is down.
+    depends_on:
+      litellm-cache: { condition: service_healthy }
+      tei-rerank: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    # Measured 830 MiB steady and ~1 GiB at first boot (v1.111.1, 1 worker).
+    deploy: { resources: { limits: { memory: 1536m } } }
+
+  litellm-cache:
+    <<: *defaults
+    image: redis:7.4.12
+    # LRU response cache, capped and ephemeral (no volume, no persistence).
+    command:
+      - --requirepass
+      - ${LITELLM_CACHE_REDIS_PASSWORD}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    environment:
+      REDISCLI_AUTH: ${LITELLM_CACHE_REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    deploy: { resources: { limits: { memory: 128m } } }
+
+  tei-model-fetch:
+    # TEI's built-in downloader is OOM-killed on the ~1.1 GB Xet-backed ONNX file; see the script.
+    image: ghcr.io/huggingface/text-embeddings-inference:${TEI_TAG:-cpu-1.10.0}
+    networks: [applied-ai]
+    restart: "no"
+    entrypoint: ["sh", "/fetch-model.sh"]
+    environment:
+      TEI_RERANK_MODEL: ${TEI_RERANK_MODEL}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./data/tei-models:/data
+      - ./tei/fetch-model.sh:/fetch-model.sh:ro
+    depends_on: { init-perms: { condition: service_completed_successfully } }
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  tei-rerank:
+    <<: *defaults
+    # TEI_TAG comes from infra/infra.mk: cpu-1.10.0 on amd64, cpu-arm64-1.10.0 on arm64.
+    image: ghcr.io/huggingface/text-embeddings-inference:${TEI_TAG:-cpu-1.10.0}
+    # Small batches keep the ONNX warmup buffers down: bge-reranker-base measured 1.9 GiB steady with
+    # these flags, 5.6 GiB with TEI defaults (spike V4). Requests larger than a batch are queued, not refused.
+    command:
+      - --model-id
+      - ${TEI_RERANK_MODEL}
+      - --port
+      - "80"
+      - --json-output
+      - --max-batch-tokens
+      - "2048"
+      - --max-client-batch-size
+      - "64"
+      - --tokenization-workers
+      - "2"
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./data/tei-models:/data"]
+    depends_on: { tei-model-fetch: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:80/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 300s
+    deploy: { resources: { limits: { memory: 2560m } } }
+
+networks:
+  applied-ai:
+    name: applied-ai

@@ -1,0 +1,70 @@
+# Prices: https://opencode.ai/docs/zen "Pricing" + "Embedding pricing", captured 2026-11-30 (USD per token).
+# Alias -> model id table is binding: .planning/decisions.md. Keep it identical to lab/config/models.toml,
+# and keep prices identical to lab/config/pricing.toml.
+x-opencode: &opencode
+  api_base: os.environ/OPENCODE_BASE_URL
+  api_key: os.environ/OPENCODE_API_KEY
+
+model_list:
+  - model_name: chat-small               # default generator. Price is a temporary 60% discount (list: 3.0e-7 / 1.2e-6)
+    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+  - model_name: chat-small-backup        # lesson-8 fallback target, second model for comparisons. 33x chat-small input price
+    litellm_params: { <<: *opencode, model: openai/muse-wonder-1.0 }
+    model_info: { input_cost_per_token: 4.0e-6, output_cost_per_token: 2.0e-5, cache_read_input_token_cost: 2.0e-7 }
+  - model_name: chat-large               # only agents, supervisor, capstone
+    litellm_params: { <<: *opencode, model: openai/kimi-k3.1-pro }
+    model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5, cache_read_input_token_cost: 2.0e-7 }
+  - model_name: chat-large-backup        # manual remap target for chat-large (no automatic router fallback)
+    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
+    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
+  - model_name: judge                    # different family from the generators (self-preference bias)
+    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
+    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
+  - model_name: embed                    # bge-m3, 1024 dims (pgvector HNSW limit is 2000)
+    litellm_params: { <<: *opencode, model: openai/bge-m3 }
+    model_info: { mode: embedding, input_cost_per_token: 1.0e-8 }
+  - model_name: rerank                   # TEI CPU container; must match TEI_RERANK_MODEL in .env
+    litellm_params:
+      model: huggingface/BAAI/bge-reranker-base
+      api_base: http://tei-rerank:80
+      api_key: "none"
+    model_info: { mode: rerank, input_cost_per_token: 0 }
+  # Lesson 8 only. Same model as chat-small, with a fallback chain.
+  - model_name: chat-resilient
+    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+  # Lesson 8 only. Same model as chat-small; upstream deliberately unreachable unless LITELLM_DEMO_PRIMARY_API_BASE is repaired.
+  - model_name: demo-broken-primary
+    litellm_params:
+      model: openai/deepseek-v4.1-flash
+      api_base: os.environ/LITELLM_DEMO_PRIMARY_API_BASE
+      api_key: os.environ/OPENCODE_API_KEY
+      timeout: 5
+      num_retries: 0
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+
+litellm_settings:
+  callbacks: ["langfuse_otel"]
+  drop_params: false          # never silently drop response_format/tools: lesson 1 measures parse failures
+  cache: true
+  cache_params:
+    type: redis
+    host: litellm-cache
+    port: 6379
+    password: os.environ/LITELLM_CACHE_REDIS_PASSWORD
+    namespace: litellm
+    mode: default_off         # opt-in per request: {"cache": {"use-cache": true}}
+    ttl: 86400
+
+router_settings:
+  num_retries: 0              # the lab owns transport retries and excludes their time from latency;
+                              # gateway-side retries would be invisible to it and inflate measured latency
+  timeout: 60                 # equals lab.toml timeout_s
+  fallbacks:                  # ONLY on lesson-8 aliases; lesson aliases fail honestly
+    - chat-resilient: [chat-small-backup]
+    - demo-broken-primary: [chat-small-backup]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  background_health_checks: false   # never spend tokens on health probes
