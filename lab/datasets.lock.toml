@@ -1,5 +1,15 @@
 # Pinned dataset revisions and file checksums. Written by `lab datasets lock <lesson>`.
 
+[datasets."enelpol/rag-mini-bioasq"]
+name = "BioASQ Task 11b (rag-mini-bioasq subset)"
+source = "enelpol/rag-mini-bioasq"
+revision = "8a845907dc1cff31d42fa6f7bb9c6eef5f3ae6f6"
+license = "CC-BY-2.5"
+
+[datasets."enelpol/rag-mini-bioasq".files]
+"question-answer-passages/test-00000-of-00001.parquet" = "af1e6bb5e191821e7edfed4118658551612c33759ee25fb601647cda0e0ff602"
+"text-corpus/test-00000-of-00001.parquet" = "8ac2d54f2fe5de176f452eb88987b0452c79b60b818769dab2c38f313f72d211"
+
 [datasets."gorilla-llm/Berkeley-Function-Calling-Leaderboard"]
 name = "Berkeley Function Calling Leaderboard (BFCL) v3"
 source = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
