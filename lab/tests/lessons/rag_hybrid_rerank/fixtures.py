@@ -447,14 +447,15 @@ def recorded_results() -> LessonResults:
                 "cost_per_1k_usd": None,
             },
         ),
+        # Mirrors the live BioASQ finding: fusion wins; rerank adds latency without MRR/AC gains.
         "hybrid_rerank": variant(
             "hybrid_rerank",
             rerank_records,
             {
-                "recall_at_10": 0.725,
-                "mrr": 0.925,
+                "recall_at_10": 0.70,
+                "mrr": 0.70,
                 "faithfulness": 0.9,
-                "answer_correctness": 0.6375,
+                "answer_correctness": 0.45,
                 "retrieval_p50_ms": 900.0,
                 "latency_p50_ms": 1800.0,
                 "cost_per_1k_usd": 0.48,
@@ -464,8 +465,8 @@ def recorded_results() -> LessonResults:
             "rerank_depth_100",
             depth_records,
             {
-                "recall_at_10": 0.735,
-                "mrr": 0.9375,
+                "recall_at_10": 0.69,
+                "mrr": 0.68,
                 "faithfulness": None,
                 "answer_correctness": None,
                 "retrieval_p50_ms": 1600.0,

@@ -441,21 +441,23 @@ def build_lesson(results: LessonResults) -> Lesson:
                             " the 30 candidates. Only the new top 5 reach the model."
                         ),
                         (
-                            f"MRR goes from {h_mrr} to **{r_mrr}**, recall@10 to {r_rec}. With"
-                            f" better context, answer correctness moves from {v_ac} (naive) to"
-                            f" **{r_ac}**, and faithfulness reads {r_faith}. The price is retrieval"
-                            f" latency: p50 {r_p50}, end to end {r_lat}."
+                            f"On this BioASQ slice the cross-encoder does **not** lift the ranking:"
+                            f" MRR moves from {h_mrr} (fusion) to {r_mrr}, recall@10 to {r_rec}."
+                            f" Answer correctness is {v_ac} for naive vector vs {r_ac} after"
+                            f" rerank; faithfulness stays {r_faith}. What clearly moves is"
+                            f" latency: retrieval p50 {r_p50}, end to end {r_lat}."
                         ),
                     ],
                     callout=callout(
-                        "tip",
-                        "Retrieve wide, rerank narrow. Bi-encoders and BM25 are for recall; the"
-                        " cross-encoder is for precision at the top of the list.",
+                        "warning",
+                        "Retrieve wide, then measure the reranker. Bi-encoders and BM25 are for"
+                        " recall; a cross-encoder only earns its latency when MRR or answers"
+                        " improve on your corpus.",
                     ),
                     changes=[
                         added("Cross-encoder rerank of the RRF top 30"),
                         updated("Top 5 after rerank sent to the LLM"),
-                        updated(f"MRR {h_mrr} to {r_mrr}"),
+                        updated(f"MRR {h_mrr} to {r_mrr} (no gain here)"),
                     ],
                     code=code(
                         "python",
@@ -487,9 +489,9 @@ def build_lesson(results: LessonResults) -> Lesson:
                             f" p50 from {r_p50} to **{d_p50}**."
                         ),
                         (
-                            f"Recall@10 moves from {r_rec} to {d_rec}: for most questions the"
-                            " relevant abstracts were already in the top 30. On CPU, the extra"
-                            " depth adds latency to every query and recall to very few."
+                            f"Recall@10 moves from {r_rec} to {d_rec}: the extra candidates do not"
+                            " help on this set. On CPU, depth 100 adds latency to every query"
+                            " without a recall win."
                         ),
                     ],
                     callout=callout(
@@ -500,6 +502,7 @@ def build_lesson(results: LessonResults) -> Lesson:
                     changes=[
                         updated("Rerank depth 30 to 100"),
                         updated(f"Retrieval p50 {r_p50} to {d_p50}"),
+                        updated(f"Recall@10 {r_rec} to {d_rec}"),
                     ],
                     code=code(
                         "yaml",
@@ -526,20 +529,22 @@ def build_lesson(results: LessonResults) -> Lesson:
                         (
                             "**BM25** recovers exact-term questions that embeddings blur. **RRF**"
                             " combines both rankings without calibrating scores, raising"
-                            f" recall@10 from {v_rec} to {h_rec}. A **cross-encoder** on the top 30"
-                            f" orders the list, taking MRR from {v_mrr} to {r_mrr}."
+                            f" recall@10 from {v_rec} to {h_rec}."
+                            " A **cross-encoder** on the fused list did not improve ranking here:"
+                            f" MRR {h_mrr} → {r_mrr}, answer correctness {v_ac} → {r_ac}."
                         ),
                         (
-                            f"End to end, answer correctness went from {v_ac} to {r_ac}. The cost"
-                            f" is latency, not money: cost per 1k questions is {v_cost} vs"
-                            f" {r_cost}, while end-to-end p50 went from {v_lat} to {r_lat} because"
-                            " the reranker runs on CPU."
+                            f"The measurable cost is latency, not money: cost per 1k questions is"
+                            f" {v_cost} vs {r_cost}, while end-to-end p50 went from {v_lat} to"
+                            f" {r_lat} because the reranker runs on CPU. Depth 100 did not buy"
+                            f" recall ({r_rec} → {d_rec})."
                         ),
                     ],
                     callout=callout(
                         "insight",
-                        "Measure retrieval and answers on the same questions. Recall told us which"
-                        " layer helped; answer correctness told us whether users would notice.",
+                        "Measure retrieval and answers on the same questions. Hybrid fusion helped"
+                        " recall; the cross-encoder's win is not guaranteed - check MRR and answer"
+                        " correctness before paying the latency.",
                     ),
                     scene=scenes.recap(f),
                     **la.step_fields(results, "hybrid_rerank"),
@@ -576,8 +581,8 @@ CLAIMS = [
         ),
     ),
     Claim(
-        "Rerank improves MRR over fusion",
-        lambda r: _rate(r, "hybrid_rerank", "mrr") > _rate(r, "hybrid_rrf", "mrr"),
+        "Rerank does not improve MRR over fusion on this corpus",
+        lambda r: _rate(r, "hybrid_rerank", "mrr") <= _rate(r, "hybrid_rrf", "mrr"),
     ),
     Claim(
         "Rerank adds retrieval latency",
@@ -587,21 +592,20 @@ CLAIMS = [
         ),
     ),
     Claim(
-        "The final pipeline answers more correctly than naive",
+        "Reranked answers are not more correct than naive vector here",
         lambda r: (
             _rate(r, "hybrid_rerank", "answer_correctness")
-            > _rate(r, "vector_only", "answer_correctness")
+            <= _rate(r, "vector_only", "answer_correctness")
         ),
     ),
     Claim(
-        "Depth 100 costs far more latency than it adds recall",
+        "Depth 100 does not raise recall over depth 30",
         lambda r: (
-            _rate(r, "rerank_depth_100", "retrieval_p50_ms")
-            >= 1.5 * _rate(r, "hybrid_rerank", "retrieval_p50_ms")
+            _rate(r, "rerank_depth_100", "recall_at_10")
+            <= _rate(r, "hybrid_rerank", "recall_at_10") + 0.01
             and (
-                _rate(r, "rerank_depth_100", "recall_at_10")
-                - _rate(r, "hybrid_rerank", "recall_at_10")
-                < 0.05
+                _rate(r, "rerank_depth_100", "retrieval_p50_ms")
+                >= _rate(r, "hybrid_rerank", "retrieval_p50_ms")
             )
         ),
     ),

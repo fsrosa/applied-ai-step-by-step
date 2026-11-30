@@ -41,7 +41,7 @@
           "id": "rag-hybrid-rerank",
           "title": "RAG: naive to hybrid to rerank",
           "summary": "Start with vector-only retrieval, add BM25 with reciprocal rank fusion, then a reranker, tracking recall, MRR and faithfulness.",
-          "status": "coming_soon"
+          "status": "ready"
         }
       ]
     },

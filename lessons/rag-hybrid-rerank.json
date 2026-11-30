@@ -1,0 +1,2450 @@
+{
+  "schema_version": 1,
+  "id": "rag-hybrid-rerank",
+  "title": "RAG: naive to hybrid to rerank",
+  "summary": "Vector search blurs exact biomedical terms. Add BM25, fuse rankings with RRF, rerank with a cross-encoder, and measure what each layer buys in recall, answer quality and latency.",
+  "level": "intermediate",
+  "minutes": 12,
+  "layout": {
+    "cols": 4,
+    "rows": 3
+  },
+  "metrics": [
+    {
+      "id": "recall_at_10",
+      "label": "Recall@10",
+      "description": "Share of a question's relevant abstracts found in the top 10 results, capped at 10 (BioASQ judgments). Mean over questions.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "mrr",
+      "label": "MRR@10",
+      "description": "Mean reciprocal rank of the first relevant abstract in the top 10 (0 when none).",
+      "format": "decimal",
+      "precision": 2,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "faithfulness",
+      "label": "Faithfulness",
+      "description": "Ragas faithfulness: share of claims in the answer supported by the 5 abstracts sent to the model, judged by an LLM from a different model family. Measured only on steps that generate answers.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "answer_correctness",
+      "label": "Answer correctness",
+      "description": "Ragas factual correctness (F1 of the claims shared by the answer and the BioASQ reference answer, ragas 0.4.4), judged by an LLM from a different model family. Measured only on steps that generate answers.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "retrieval_p50_ms",
+      "label": "Retrieval p50",
+      "description": "Median time from question to final top-10 list: query embedding, vector and BM25 search, fusion and rerank, as applicable.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median end-to-end time from question to answer (retrieval + generation). Excludes evaluation. Measured only on steps that generate answers.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k questions",
+      "description": "Model cost for 1,000 questions at OpenCode Go list prices: query embedding, rerank and generation. Excludes indexing and evaluation. Measured only on steps that generate answers.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why pure vector search misses exact biomedical terms",
+      "step": "lexical-gap"
+    },
+    {
+      "text": "BM25 as a complement to embeddings, not a replacement",
+      "step": "bm25"
+    },
+    {
+      "text": "Fusing two rankings with Reciprocal Rank Fusion",
+      "step": "hybrid-rrf"
+    },
+    {
+      "text": "Cross-encoder reranking and what it costs on CPU",
+      "step": "rerank"
+    },
+    {
+      "text": "Choosing rerank depth from measurements",
+      "step": "rerank-depth"
+    }
+  ],
+  "steps": [
+    {
+      "id": "naive-vector",
+      "short": "Naive vector",
+      "chapter": "problem",
+      "title": "Vector search alone: fluent answers on partial context",
+      "body": [
+        "A literature assistant answers biomedical questions such as *\"Is TNF-α an activator of pancreatic stellate cells?\"* from 6,080 PubMed abstracts. The first version embeds the question with qwen3-embedding-8b, takes the 10 nearest abstracts by cosine similarity in pgvector, and sends the top 5 to the model.",
+        "It finds **85%** of the relevant abstracts in its top 10, and the first relevant hit lands at MRR **0.90**. The answers read well: faithfulness is 89%. Against the BioASQ reference answers, answer correctness is **27%**."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Faithfulness only says the answer matches the context it was given. It cannot see the abstracts retrieval never returned. That is why it is measured next to recall and answer correctness."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "qwen3-embedding-8b embeddings, 1,024 dims"
+        },
+        {
+          "op": "add",
+          "text": "pgvector exact cosine top-10"
+        },
+        {
+          "op": "add",
+          "text": "Top 5 abstracts sent to the LLM"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "async def retrieve(question: str, ctx: RunContext, k: int = 10) -> list[Passage]:\n    [vector] = (await ctx.embedder.embed([question])).vectors\n    rows = await db.fetch(\n        \"SELECT id, text FROM lab_rag_hybrid_rerank_passages \"\n        \"ORDER BY embedding <=> $1 LIMIT $2\",\n        vector, k,\n    )\n    return [Passage(pmid=r[\"id\"], text=r[\"text\"]) for r in rows]\n\ncontext = \"\\n\\n\".join(f\"[{i}] {p.text}\" for i, p in enumerate(top10[:5], 1))\nanswer = await ctx.chat(\"generator\", render(question, context))\n",
+        "caption": "Naive retrieval: one embedding, one nearest-neighbour query"
+      },
+      "in_production": [],
+      "metrics": {
+        "recall_at_10": 0.851561,
+        "mrr": 0.904167,
+        "faithfulness": 0.885437,
+        "answer_correctness": 0.274833,
+        "retrieval_p50_ms": 544.403,
+        "latency_p50_ms": 2873.587,
+        "cost_per_1k_usd": 0.29514
+      },
+      "measurement": {
+        "variant": "vector_only",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "vector top-10",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@10 85%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": "question",
+            "payload": "Is TNF-α an activator of pancreatic stellate cells?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-10",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "PMID 24089530: Pancreatic stellate cells are key mediators in chronic pancreatitis and play a central role in the devel…",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "top 5 abstracts",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "generate",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "question + top 5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Yes. Abstract [1] states that TNF-α is the prime factor responsible for activation of pancreatic stellate cells, and th…",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "app",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "score answer",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "lexical-gap",
+      "short": "Lexical gap",
+      "chapter": "problem",
+      "title": "Where vectors miss: rare exact terms",
+      "body": [
+        "Split the questions by whether they contain a **rare term**: an identifier-shaped token that appears in at most 3 abstracts, such as a gene symbol, a drug name or an acronym. 15% of the questions have one.",
+        "On those questions vector recall@10 is **72%**, against 87% on the rest. A dense embedding places *\"CPX-351\"* near related concepts. The question needs that exact string."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "An average recall can look fine while a whole class of questions fails. Slice the eval set by query type before calling a retriever good enough."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Questions sliced by rare terms"
+        },
+        {
+          "op": "update",
+          "text": "Same pipeline, same numbers"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "RAW_TOKEN = re.compile(r\"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\")\nIDENT = re.compile(r\"\\d|[A-Z].*[A-Z]|[A-Za-z0-9]-[A-Za-z0-9]\")\n\ndef rare_terms(question: str, df: Mapping[str, int], max_df: int = 3) -> list[str]:\n    return [\n        raw for raw in RAW_TOKEN.findall(question)\n        if IDENT.search(raw) and df.get(raw.lower(), 0) <= max_df\n    ]\n",
+        "caption": "A rare term is identifier-shaped and appears in few documents"
+      },
+      "in_production": [],
+      "metrics": {
+        "recall_at_10": 0.851561,
+        "mrr": 0.904167,
+        "faithfulness": 0.885437,
+        "answer_correctness": 0.274833,
+        "retrieval_p50_ms": 544.403,
+        "latency_p50_ms": 2873.587,
+        "cost_per_1k_usd": 0.29514
+      },
+      "measurement": {
+        "variant": "vector_only",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "vector top-10",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "recall@10 85%",
+                "tone": "info"
+              },
+              {
+                "text": "rare: 72%",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": "rare-term question",
+            "payload": "Can CPX-351 be used for the treatment of tuberculosis?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-10",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "miss",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "error",
+            "label": "0 relevant in top 10",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "bm25",
+      "short": "BM25",
+      "chapter": "technique",
+      "title": "BM25: score the exact terms",
+      "body": [
+        "BM25 ranks abstracts by term overlap, weighting each term by how rare it is in the corpus. It runs in-process over the same 6,080 abstracts: no model, no network call.",
+        "On rare-term questions BM25 reaches **82%** recall@10 against 72% for vectors. Overall it scores 82% against 85%. The two retrievers fail on different questions. Retrieval p50 drops to 7 ms because there is no embedding call."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "In technical text, BM25 quality is mostly tokenization. Keep digits and inner hyphens so *IL-6* and *IL-2* stay different tokens."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "BM25 index over the same abstracts"
+        },
+        {
+          "op": "remove",
+          "text": "Vector search (this experiment only)"
+        },
+        {
+          "op": "update",
+          "text": "No LLM call: retrieval measured alone"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "TOKEN = re.compile(r\"[a-z0-9]+(?:-[a-z0-9]+)*\")\n\ndef bm25_tokens(text: str) -> list[str]:\n    return [t for t in TOKEN.findall(text.lower()) if t not in STOPWORDS]\n\nindex = BM25Okapi([bm25_tokens(p.text) for p in corpus], k1=1.2, b=0.75)\n\ndef bm25_search(question: str, k: int = 10) -> list[int]:\n    scores = index.get_scores(bm25_tokens(question))\n    top = np.argsort(-scores)[:k]\n    return [corpus[i].pmid for i in top]\n",
+        "caption": "In-process BM25 with an identifier-preserving tokenizer"
+      },
+      "in_production": [],
+      "metrics": {
+        "recall_at_10": 0.821111,
+        "mrr": 0.902778,
+        "faithfulness": null,
+        "answer_correctness": null,
+        "retrieval_p50_ms": 6.993,
+        "latency_p50_ms": null,
+        "cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "bm25_only",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "BM25 top-10",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "in-process",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@10 82%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "muted",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "muted",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "muted",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "muted",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": "rare-term question",
+            "payload": "Can CPX-351 be used for the treatment of tuberculosis?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "term match",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical-hits",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "PMID 29167924: PURPOSE: CPX-351 is a novel liposomal formulation of cytarabine and daunorubicin which has recently been…",
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "BM25 top-10",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "hybrid-rrf",
+      "short": "Hybrid + RRF",
+      "chapter": "technique",
+      "title": "Hybrid retrieval: fuse both rankings by rank",
+      "body": [
+        "Run both retrievers concurrently, take the top 50 from each, and merge them with **Reciprocal Rank Fusion**: every abstract scores the sum of `1 / (60 + rank)` over the lists it appears in. RRF uses ranks only, so cosine similarities and BM25 scores never need to be calibrated against each other.",
+        "Recall@10 rises to **89%** (vector alone: 85%; BM25 alone: 82%), and to 83% on rare-term questions. Retrieval p50 is 603 ms: the BM25 leg finishes while the embedding call is still in flight."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "RRF is the cheapest win in retrieval: no training, one parameter, and robust when one retriever is badly wrong for a given query."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Vector and BM25 legs run concurrently"
+        },
+        {
+          "op": "add",
+          "text": "RRF fusion, k = 60, 50 per leg"
+        },
+        {
+          "op": "update",
+          "text": "Recall@10 85% to 89%"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def rrf(rankings: Sequence[Sequence[str]], k: int = 60, top_n: int = 10) -> list[str]:\n    scores: dict[str, float] = defaultdict(float)\n    best: dict[str, int] = {}\n    for ranking in rankings:\n        for rank, doc_id in enumerate(ranking, start=1):\n            scores[doc_id] += 1.0 / (k + rank)\n            best[doc_id] = min(best.get(doc_id, rank), rank)\n    return sorted(scores, key=lambda d: (-scores[d], best[d], d))[:top_n]\n\nvector_ids, bm25_ids = await asyncio.gather(vector_search(q, 50), bm25_search_async(q, 50))\ntop10 = rrf([vector_ids, bm25_ids])\n",
+        "caption": "Reciprocal Rank Fusion in ten lines"
+      },
+      "in_production": [
+        "In enterprise search systems built on managed search services and on Postgres with pgvector, pure vector retrieval kept missing queries that contained part numbers, product codes and internal acronyms. Adding keyword search and fusing the two rankings with RRF was the cheapest recall gain available: no model to train and nothing to tune but `k`.",
+        "Score-based blending (weighted sums of BM25 and cosine) looked attractive but drifted whenever the corpus or the embedding model changed. Rank-based fusion did not, which made it the safer default."
+      ],
+      "metrics": {
+        "recall_at_10": 0.887672,
+        "mrr": 0.923611,
+        "faithfulness": null,
+        "answer_correctness": null,
+        "retrieval_p50_ms": 603.0175,
+        "latency_p50_ms": null,
+        "cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "hybrid_rrf",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "RRF k=60",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@10 89%",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "in-process",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "muted",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "muted",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Is TNF-α an activator of pancreatic stellate cells?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "BM25 top-50",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical-hits",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-50",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "vector-hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "RRF top-10",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "hybrid",
+            "label": "Hybrid retrieval",
+            "members": [
+              "retriever",
+              "embedder",
+              "vector",
+              "bm25"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rerank",
+      "short": "Rerank",
+      "chapter": "technique",
+      "title": "Rerank: read the question and the abstract together",
+      "body": [
+        "Fusion gets relevant abstracts into the top 30; it does not order them well. A **cross-encoder** (bge-reranker-base, self-hosted on CPU) reads each question-abstract pair jointly, scores it, and reorders the 30 candidates. Only the new top 5 reach the model.",
+        "On this BioASQ slice the cross-encoder does **not** lift the ranking: MRR moves from 0.92 (fusion) to 0.88, recall@10 to 84%. Answer correctness is 27% for naive vector vs 24% after rerank; faithfulness stays 89%. What clearly moves is latency: retrieval p50 19.3 s, end to end 21.4 s."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Retrieve wide, then measure the reranker. Bi-encoders and BM25 are for recall; a cross-encoder only earns its latency when MRR or answers improve on your corpus."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Cross-encoder rerank of the RRF top 30"
+        },
+        {
+          "op": "update",
+          "text": "Top 5 after rerank sent to the LLM"
+        },
+        {
+          "op": "update",
+          "text": "MRR 0.92 to 0.88 (no gain here)"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "async def rerank(question: str, candidates: list[Passage], ctx: RunContext, top_n: int = 10):\n    result = await ctx.reranker.rerank(\n        question, [p.text for p in candidates], top_n=top_n,\n    )\n    return [candidates[item.index] for item in result.items]\n\ncandidates = rrf([vector_ids, bm25_ids], top_n=30)\ntop10 = await rerank(question, fetch(candidates), ctx)\nanswer = await generate(question, top10[:5], ctx)\n",
+        "caption": "Rerank through the gateway's /rerank route"
+      },
+      "in_production": [
+        "Managed semantic rankers and self-hosted cross-encoders behaved the same way in production: large gains in the order of the first few results, near-zero gain in recall, and latency that grows linearly with the number of candidates. Teams that capped reranking at a few dozen candidates kept the ranking gains without a visible latency regression."
+      ],
+      "metrics": {
+        "recall_at_10": 0.837163,
+        "mrr": 0.884028,
+        "faithfulness": 0.888313,
+        "answer_correctness": 0.243667,
+        "retrieval_p50_ms": 19291.842,
+        "latency_p50_ms": 21358.78,
+        "cost_per_1k_usd": 0.277856
+      },
+      "measurement": {
+        "variant": "hybrid_rerank",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "RRF → rerank",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "in-process",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Cross-encoder",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "MRR 0.88",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "correct 24%",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Is TNF-α an activator of pancreatic stellate cells?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "BM25 top-50",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical-hits",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-50",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "vector-hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 6,
+            "duration_ms": 16944.0
+          },
+          {
+            "id": "reordered",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": "reordered",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "top 10",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "generate",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "question + top 5",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Yes. Abstract [1] states that TNF-α is the prime factor responsible for the activation of pancreatic stellate cells, an…",
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "app",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "score answer",
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "hybrid",
+            "label": "Hybrid retrieval",
+            "members": [
+              "retriever",
+              "embedder",
+              "vector",
+              "bm25",
+              "reranker"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rerank-depth",
+      "short": "Rerank depth",
+      "chapter": "tradeoff",
+      "title": "Rerank 100 candidates? Latency grows, recall barely moves",
+      "body": [
+        "A cross-encoder pays one full forward pass per candidate, on every query. Reranking the top 100 instead of the top 30 takes retrieval p50 from 19.3 s to **21.5 s**.",
+        "Recall@10 moves from 84% to 81%: the extra candidates do not help on this set. On CPU, depth 100 adds latency to every query without a recall win."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Reranker latency sits on the critical path of every request. Pick the depth from a recall-versus-depth measurement, not from intuition."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Rerank depth 30 to 100"
+        },
+        {
+          "op": "update",
+          "text": "Retrieval p50 19.3 s to 21.5 s"
+        },
+        {
+          "op": "update",
+          "text": "Recall@10 84% to 81%"
+        }
+      ],
+      "code": {
+        "language": "yaml",
+        "source": "hybrid_rerank:\n  candidates: 30\n  rrf_k: 60\n  k_retrieve: 10\n\nrerank_depth_100:\n  candidates: 100\n  rrf_k: 60\n  k_retrieve: 10\n",
+        "caption": "Depth is configuration, measured per release"
+      },
+      "in_production": [
+        "Rerank depth was one of the few retrieval settings worth re-measuring at every release. When candidate lists grew with the corpus, p95 latency regressed quietly long before anyone noticed a quality change."
+      ],
+      "metrics": {
+        "recall_at_10": 0.808624,
+        "mrr": 0.824206,
+        "faithfulness": null,
+        "answer_correctness": null,
+        "retrieval_p50_ms": 21546.6415,
+        "latency_p50_ms": null,
+        "cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "rerank_depth_100",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "RRF → rerank",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "in-process",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Cross-encoder",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 1,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "p50 21.5 s",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "muted",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "muted",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Is TNF-α an activator of pancreatic stellate cells?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "BM25 top-100",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical-hits",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-100",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "vector-hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "100 candidates",
+            "payload": null,
+            "order": 6,
+            "duration_ms": 20154.0
+          },
+          {
+            "id": "reordered",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": "reordered",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "top 10",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "hybrid",
+            "label": "Hybrid retrieval",
+            "members": [
+              "retriever",
+              "embedder",
+              "vector",
+              "bm25",
+              "reranker"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: what each layer bought",
+      "body": [
+        "**BM25** recovers exact-term questions that embeddings blur. **RRF** combines both rankings without calibrating scores, raising recall@10 from 85% to 89%. A **cross-encoder** on the fused list did not improve ranking here: MRR 0.92 → 0.88, answer correctness 27% → 24%.",
+        "The measurable cost is latency, not money: cost per 1k questions is $0.30 vs $0.28, while end-to-end p50 went from 2.9 s to 21.4 s because the reranker runs on CPU. Depth 100 did not buy recall (84% → 81%)."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Measure retrieval and answers on the same questions. Hybrid fusion helped recall; the cross-encoder's win is not guaranteed - check MRR and answer correctness before paying the latency."
+      },
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "recall_at_10": 0.837163,
+        "mrr": 0.884028,
+        "faithfulness": 0.888313,
+        "answer_correctness": 0.243667,
+        "retrieval_p50_ms": 19291.842,
+        "latency_p50_ms": 21358.78,
+        "cost_per_1k_usd": 0.277856
+      },
+      "measurement": {
+        "variant": "hybrid_rerank",
+        "sample_size": 60
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "BioASQ test set",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "RAG service",
+            "sublabel": "Python",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "RRF → rerank",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "6,080 abstracts",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "in-process",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Cross-encoder",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "MRR 0.88",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "correct 24%",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Ragas judge",
+            "sublabel": "faithfulness + correctness",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-embedder",
+            "source": "retriever",
+            "target": "embedder",
+            "label": "embed query",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": "cosine top-k",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-judge",
+            "source": "app",
+            "target": "judge",
+            "label": "offline eval",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Is TNF-α an activator of pancreatic stellate cells?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "retriever",
+              "embedder"
+            ],
+            "kind": "request",
+            "label": "embed query",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "BM25 top-50",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "embedding",
+            "path": [
+              "embedder",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical-hits",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-50",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "vector-hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 6,
+            "duration_ms": 16944.0
+          },
+          {
+            "id": "reordered",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": "reordered",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": "top 10",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "generate",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "question + top 5",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Yes. Abstract [1] states that TNF-α is the prime factor responsible for the activation of pancreatic stellate cells, an…",
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "app",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "score answer",
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "hybrid",
+            "label": "Hybrid retrieval",
+            "members": [
+              "retriever",
+              "embedder",
+              "vector",
+              "bm25",
+              "reranker"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": false,
+    "run_date": "2026-11-30",
+    "lab_commit": "c5bb59d49a7d7a91a9c5f10fd6db1d4b1baa1dd6",
+    "models": [
+      {
+        "role": "embedder",
+        "name": "qwen3-embedding-8b"
+      },
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      },
+      {
+        "role": "judge",
+        "name": "gpt-6-luna"
+      },
+      {
+        "role": "reranker",
+        "name": "BAAI/bge-reranker-base"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "BioASQ Task 11b (rag-mini-bioasq subset)",
+        "url": "https://huggingface.co/datasets/enelpol/rag-mini-bioasq",
+        "license": "CC-BY-2.5",
+        "subset": "test questions; corpus = the abstracts relevant to any test question",
+        "sample_size": 60,
+        "revision": "8a845907dc1cff31d42fa6f7bb9c6eef5f3ae6f6"
+      }
+    ],
+    "notes": "One pass per sample, n = 60 per step, seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Corpus = abstracts relevant to any BioASQ test question (exact pgvector scan, 1,024-d qwen3-embedding-8b, no query instruction). Rerank depths 30 and 100 on TEI bge-reranker-base. Ragas 0.4.4 Faithfulness + FactualCorrectness(mode=f1); costs at OpenCode Go list prices. Exported with --allow-stale."
+  }
+}
