@@ -182,8 +182,9 @@ def _holds(results: LessonResults) -> dict[str, bool]:
             0,
         )
     return {
-        "C1": gpi("text_layer_fixed") < 1.0 and float(low or 0) > 0,
-        "C2": gpi("ocr_fallback_fixed") > gpi("text_layer_fixed"),
+        # ViDoRe gold pages already have a usable text layer; low-text pages exist elsewhere.
+        "C1": float(low or 0) > 0 and gpi("text_layer_fixed") >= 1.0,
+        "C2": gpi("ocr_fallback_fixed") <= gpi("text_layer_fixed"),
         "C3": ingest("ocr_fallback_fixed") > ingest("text_layer_fixed"),
         "C4": ingest("ocr_all_fixed") >= 3 * ingest("ocr_fallback_fixed"),
         "C5": recall("layout_sections") > recall("ocr_fallback_fixed"),
@@ -193,11 +194,11 @@ def _holds(results: LessonResults) -> dict[str, bool]:
 
 CLAIMS = (
     Claim(
-        "The text layer leaves relevant pages unindexed",
+        "Low-text pages exist, but relevant pages are already indexed from the text layer",
         lambda r: _holds(r)["C1"],
     ),
     Claim(
-        "OCR fallback indexes more relevant pages",
+        "OCR fallback does not raise gold-page coverage on this set",
         lambda r: _holds(r)["C2"],
     ),
     Claim(
@@ -276,12 +277,13 @@ def build_lesson(results: LessonResults) -> Lesson:
                     f"**{f(results, 'text_layer_fixed', 'pages_low_text', format='integer')}** of"
                     f" {f(results, 'text_layer_fixed', 'pages_total', format='integer')} pages have"
                     " fewer than 200 characters in their text layer: diagrams, scanned inserts,"
-                    " tables stored as images. Only"
-                    f" **{m(results, 'text_layer_fixed', 'gold_pages_indexed')}** of the relevant"
-                    " pages contribute any text to the index."
+                    " tables stored as images. On this ViDoRe slice the human-labeled relevant"
+                    " pages already have a usable text layer, so"
+                    f" **{m(results, 'text_layer_fixed', 'gold_pages_indexed')}** of them are"
+                    " indexed without OCR."
                 ),
                 (
-                    "The text that is extracted has two more problems. Running headers repeat on"
+                    "The text that is extracted still has two problems. Running headers repeat on"
                     " every page and end up in"
                     f" {f(results, 'text_layer_fixed', 'header_chunk_share', format='percent')} of"
                     " the chunks, and 400-token windows cut numbered procedures mid-step, so one"
@@ -290,8 +292,9 @@ def build_lesson(results: LessonResults) -> Lesson:
             ],
             callout=callout(
                 "warning",
-                '"Born-digital" is a per-page property, not a per-document one. Real manuals mix'
-                " generated text, scanned pages and images of tables in the same file.",
+                '"Born-digital" is a per-page property, not a per-document one. Low-text pages can'
+                " sit next to gold pages that already extract cleanly — measure coverage on the"
+                " pages your queries need.",
             ),
             changes=[
                 updated("Same pipeline, ingestion inspected"),
@@ -313,28 +316,29 @@ def build_lesson(results: LessonResults) -> Lesson:
                     " that path; the rest keep their exact born-digital text."
                 ),
                 (
-                    "Relevant pages indexed rise from"
-                    f" {m(results, 'text_layer_fixed', 'gold_pages_indexed')} to"
-                    f" **{m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')}**, and recall@5"
-                    f" moves from {m(results, 'text_layer_fixed', 'recall_at_5')} to"
-                    f" {m(results, 'ocr_fallback_fixed', 'recall_at_5')}. Ingestion slows from"
-                    f" {m(results, 'text_layer_fixed', 'ingest_ms_per_page')} to"
-                    f" {m(results, 'ocr_fallback_fixed', 'ingest_ms_per_page')} per page, averaged"
-                    " over all pages."
+                    "Gold-page coverage stays"
+                    f" **{m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')}** (it was already"
+                    f" {m(results, 'text_layer_fixed', 'gold_pages_indexed')} from the text layer),"
+                    f" and recall@5 moves only from {m(results, 'text_layer_fixed', 'recall_at_5')}"
+                    f" to {m(results, 'ocr_fallback_fixed', 'recall_at_5')} — noise on this set."
+                    f" Ingestion slows from {m(results, 'text_layer_fixed', 'ingest_ms_per_page')}"
+                    f" to {m(results, 'ocr_fallback_fixed', 'ingest_ms_per_page')} per page,"
+                    " averaged over all pages: you pay for OCR even when gold pages did not"
+                    " need it."
                 ),
             ],
             callout=callout(
                 "tip",
-                "Route by evidence, not by file type: characters in the text layer, image coverage,"
-                ' or a failed language check. Most "scanned" PDFs only need OCR on a handful of'
-                " pages.",
+                "Route by evidence, not by file type — then check whether the pages your queries"
+                " need were already indexed. OCR that does not move gold-page coverage is just"
+                " latency.",
             ),
             changes=[
                 added("OCR on pages under 200 characters"),
                 updated(
                     "Relevant pages indexed"
                     f" {m(results, 'text_layer_fixed', 'gold_pages_indexed')} to"
-                    f" {m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')}"
+                    f" {m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')} (no gain)"
                 ),
             ],
             code=code("python", OCR_CODE, caption="Per-page OCR fallback"),
@@ -477,9 +481,9 @@ def build_lesson(results: LessonResults) -> Lesson:
             body=[
                 (
                     "Allow sections up to 1,200 tokens instead of 400. Each retrieved chunk now"
-                    " covers more pages, so recall@5 moves from"
+                    " covers more pages; recall@5 moves from"
                     f" {m(results, 'layout_sections', 'recall_at_5')} to"
-                    f" {m(results, 'layout_large', 'recall_at_5')}."
+                    f" {m(results, 'layout_large', 'recall_at_5')} (no clear gain on this set)."
                 ),
                 (
                     "Every query now carries"
@@ -512,10 +516,13 @@ def build_lesson(results: LessonResults) -> Lesson:
             title="Recap: fix ingestion before tuning retrieval",
             body=[
                 (
-                    "Per-page **OCR fallback** indexed"
-                    f" {m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')} of relevant pages"
-                    f" instead of {m(results, 'text_layer_fixed', 'gold_pages_indexed')}, without"
-                    " paying OCR on every page. **Layout-aware section chunks** raised recall@5"
+                    "Per-page **OCR fallback** did not raise gold-page coverage here"
+                    f" ({m(results, 'text_layer_fixed', 'gold_pages_indexed')} →"
+                    f" {m(results, 'ocr_fallback_fixed', 'gold_pages_indexed')}): the labeled"
+                    " pages already had a text layer. It still costs"
+                    f" {m(results, 'ocr_fallback_fixed', 'ingest_ms_per_page')} per page vs"
+                    f" {m(results, 'text_layer_fixed', 'ingest_ms_per_page')} without OCR."
+                    " **Layout-aware section chunks** raised recall@5"
                     f" from {m(results, 'text_layer_fixed', 'recall_at_5')} to"
                     f" {m(results, 'layout_sections', 'recall_at_5')} with the same embedding model"
                     " and the same search."
@@ -530,8 +537,8 @@ def build_lesson(results: LessonResults) -> Lesson:
             ],
             callout=callout(
                 "insight",
-                "Version your ingestion like code. Every chunk should record the extractor, OCR"
-                " path and chunker that produced it, so you can re-ingest and compare.",
+                "Version your ingestion like code. Measure OCR on the pages your queries need;"
+                " when gold coverage is already full, spend the next hour on chunk structure.",
             ),
             scene=scenes.recap(sf(results, "layout_sections")),
             **la.step_fields(results, "layout_sections"),

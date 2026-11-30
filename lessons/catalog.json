@@ -35,7 +35,7 @@
           "id": "chunking-ocr-ingestion",
           "title": "Chunking and document ingestion with OCR",
           "summary": "Turn scanned and digital documents into searchable chunks and measure how chunking choices change retrieval quality.",
-          "status": "coming_soon"
+          "status": "ready"
         },
         {
           "id": "rag-hybrid-rerank",

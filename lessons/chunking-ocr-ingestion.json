@@ -1,0 +1,2844 @@
+{
+  "schema_version": 1,
+  "id": "chunking-ocr-ingestion",
+  "title": "Chunking and document ingestion with OCR",
+  "summary": "Turn aircraft maintenance manuals into searchable chunks: text layer, OCR fallback, structure-aware chunking, and what each choice does to retrieval recall and ingestion time.",
+  "level": "intermediate",
+  "minutes": 12,
+  "layout": {
+    "cols": 6,
+    "rows": 3
+  },
+  "metrics": [
+    {
+      "id": "recall_at_5",
+      "label": "Recall@5",
+      "description": "Share of a query's relevant pages (human-verified, capped at 5) that appear among the pages of the top 5 retrieved chunks. Mean over queries.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "mrr",
+      "label": "MRR@10",
+      "description": "Mean reciprocal rank of the first chunk that comes from a relevant page (0 when none in the top 10).",
+      "format": "decimal",
+      "precision": 2,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "gold_pages_indexed",
+      "label": "Relevant pages indexed",
+      "description": "Share of each query's relevant pages that contribute at least 50 characters of text to the index. Text that is never extracted cannot be retrieved.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "context_tokens",
+      "label": "Context tokens",
+      "description": "Mean tokens across the top 5 chunks (o200k tokenizer): what a generator would read for each query.",
+      "format": "integer",
+      "precision": 0,
+      "unit": "tokens",
+      "better": "down"
+    },
+    {
+      "id": "ingest_ms_per_page",
+      "label": "Ingest time / page",
+      "description": "Wall time to extract text (text layer, OCR or layout analysis) and chunk it, divided by pages. CPU only, one worker; embedding excluded.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why ingestion, not the embedding model, caps retrieval quality",
+      "step": "blind-spots"
+    },
+    {
+      "text": "When to OCR: per-page fallback vs every page",
+      "step": "ocr-fallback"
+    },
+    {
+      "text": "Structure-aware chunking from a layout model",
+      "step": "layout-aware"
+    },
+    {
+      "text": "Chunk size as a trade between recall and context cost",
+      "step": "chunk-size"
+    }
+  ],
+  "steps": [
+    {
+      "id": "text-layer",
+      "short": "Text layer",
+      "chapter": "problem",
+      "title": "Fixed windows over the PDF text layer",
+      "body": [
+        "A maintenance crew asks *\"Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…\"* across 9 Air Force technical orders, 492 pages in total. The quickest pipeline reads each PDF's embedded text layer, cuts it into 400-token windows, embeds them with qwen3-embedding-8b and returns the top 5.",
+        "Recall@5 against the human-verified relevant pages is **38%**, MRR 0.59. Ingestion is cheap at 8 ms per page, and each query hands 1,989 tokens tokens of context to whatever reads it next."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "The retriever can only find text that ingestion extracted, and only in the pieces ingestion cut. Most retrieval quality is decided before the first embedding call."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "pypdf text layer per page"
+        },
+        {
+          "op": "add",
+          "text": "Fixed 400-token windows"
+        },
+        {
+          "op": "add",
+          "text": "qwen3-embedding-8b + pgvector, top 5"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def fixed_windows(pages: list[PageText], max_tokens: int, count: Counter) -> list[Chunk]:\n    chunks, buf, buf_pages = [], [], set()\n    for page in pages:\n        for token in tokenize(page.text):\n            buf.append(token)\n            buf_pages.add(page.ref)\n            if len(buf) == max_tokens:\n                chunks.append(Chunk.of(buf, buf_pages))\n                buf, buf_pages = [], set()\n    if buf:\n        chunks.append(Chunk.of(buf, buf_pages))\n    return chunks\n",
+        "caption": "Fixed windows: simple, fast, structure-blind"
+      },
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.384414,
+        "mrr": 0.593684,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1988.916667,
+        "ingest_ms_per_page": 7.705484
+      },
+      "measurement": {
+        "variant": "text_layer_fixed",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "pypdf text layer",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400 tokens",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "437 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@5 38%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "437 chunks",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "entering the concurrent servicing area. (3) *Brief team members on emergency procedures. In the event of an emergency: …",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 14",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "blind-spots",
+      "short": "Blind spots",
+      "chapter": "problem",
+      "title": "What the text layer and fixed windows miss",
+      "body": [
+        "**123** of 492 pages have fewer than 200 characters in their text layer: diagrams, scanned inserts, tables stored as images. On this ViDoRe slice the human-labeled relevant pages already have a usable text layer, so **100%** of them are indexed without OCR.",
+        "The text that is extracted still has two problems. Running headers repeat on every page and end up in 100% of the chunks, and 400-token windows cut numbered procedures mid-step, so one instruction lands in two chunks with no heading to say what it belongs to."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "\"Born-digital\" is a per-page property, not a per-document one. Low-text pages can sit next to gold pages that already extract cleanly — measure coverage on the pages your queries need."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Same pipeline, ingestion inspected"
+        },
+        {
+          "op": "add",
+          "text": "Pages under 200 characters flagged"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.384414,
+        "mrr": 0.593684,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1988.916667,
+        "ingest_ms_per_page": 7.705484
+      },
+      "measurement": {
+        "variant": "text_layer_fixed",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "pypdf text layer",
+            "col": 1,
+            "row": 1,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "123 pages < 200 chars",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400 tokens",
+            "col": 2,
+            "row": 1,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "headers in 100%",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "437 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "indexed 100%",
+                "tone": "warning"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "437 chunks",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "entering the concurrent servicing area. (3) *Brief team members on emergency procedures. In the event of an emergency: …",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "error",
+            "label": "relevant page has no text",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ocr-fallback",
+      "short": "OCR fallback",
+      "chapter": "technique",
+      "title": "OCR only the pages that need it",
+      "body": [
+        "Decide per page: if the text layer has fewer than 200 characters, render the page and run OCR (Docling with RapidOCR, on CPU). 123 pages take that path; the rest keep their exact born-digital text.",
+        "Gold-page coverage stays **100%** (it was already 100% from the text layer), and recall@5 moves only from 38% to 39% — noise on this set. Ingestion slows from 8 ms to 269 ms per page, averaged over all pages: you pay for OCR even when gold pages did not need it."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Route by evidence, not by file type — then check whether the pages your queries need were already indexed. OCR that does not move gold-page coverage is just latency."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "OCR on pages under 200 characters"
+        },
+        {
+          "op": "update",
+          "text": "Relevant pages indexed 100% to 100% (no gain)"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "OCR_MIN_CHARS = 200\n\nasync def extract(pdf: Path, converter: DocumentConverter) -> list[PageText]:\n    pages = []\n    for ref, text in pdf_text_layer(pdf):\n        if len(normalise(text)) < OCR_MIN_CHARS:\n            text = await converter.ocr_page(pdf, ref.page, preset=\"rapidocr\")\n        pages.append(PageText(ref=ref, text=text))\n    return pages\n",
+        "caption": "Per-page OCR fallback"
+      },
+      "in_production": [
+        "In document-processing pipelines built on layout and OCR services, the first big win was routing: keep the native text where it exists, OCR only pages without a usable text layer. Running OCR on everything cost more, took longer, and replaced perfect text with slightly wrong text.",
+        "Page-level routing also made failures debuggable. Every chunk carried the extraction path that produced it, so a bad answer could be traced to an OCR page in minutes."
+      ],
+      "metrics": {
+        "recall_at_5": 0.385957,
+        "mrr": 0.600893,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1990.398148,
+        "ingest_ms_per_page": 269.436162
+      },
+      "measurement": {
+        "variant": "ocr_fallback_fixed",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "pypdf + OCR fallback",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "RapidOCR · CPU",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "123 pages",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400 tokens",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "449 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "indexed 100%",
+                "tone": "good"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "low-text page",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "response. USAFE Onl y: See the note on Paragraph 3.11. TO 00-25-172 3-12 Change 15 Table 3-1. Fire Protection Equipment…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "449 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "response. USAFE Onl y: See the note on Paragraph 3.11. TO 00-25-172 3-12 Change 15 Table 3-1. Fire Protection Equipment…",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 46",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ocr-everything",
+      "short": "OCR everything",
+      "chapter": "tradeoff",
+      "title": "Why not OCR every page?",
+      "body": [
+        "Treat the archive as if it were scanned: ignore the text layer and OCR all 492 pages. Ingestion time goes from 269 ms to **1.3 s** per page.",
+        "On pages that did have a text layer, OCR output differs from it by a character error rate of 22%: part numbers, table cells and small print come out slightly wrong. Recall@5 is 34%, against 39% with the fallback."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "OCR is the slowest stage of ingestion and the only one that can corrupt correct text. Run it where it changes the outcome."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "OCR on every page, text layer ignored"
+        },
+        {
+          "op": "update",
+          "text": "Ingest/page 269 ms to 1.3 s"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.339352,
+        "mrr": 0.569397,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1989.851852,
+        "ingest_ms_per_page": 1316.078892
+      },
+      "measurement": {
+        "variant": "ocr_all_fixed",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "text layer ignored",
+            "col": 1,
+            "row": 1,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "RapidOCR · CPU",
+            "col": 1,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "1.3 s/page",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400 tokens",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "351 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "all pages",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "contract carrier fuel control panel operator, total of three each, except for B-757/767/777 aircraft which requires onl…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "351 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "contract carrier fuel control panel operator, total of three each, except for B-757/767/777 aircraft which requires onl…",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 14",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recursive",
+      "short": "Recursive split",
+      "chapter": "technique",
+      "title": "Split on structure first, with overlap",
+      "body": [
+        "Back to the fallback text. Instead of cutting every 400 tokens, split on the strongest boundary available (blank lines, then line breaks, then sentences) and let consecutive chunks share 60 tokens.",
+        "Recall@5 moves from 39% to **17%**, MRR from 0.60 to 0.36. Overlap costs index size: 598 chunks instead of 449."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Overlap is a patch for bad boundaries. When structure is available, a better boundary beats a bigger overlap."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Recursive splitter: paragraph, line, sentence"
+        },
+        {
+          "op": "add",
+          "text": "60-token overlap"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def recursive_split(text: str, max_tokens: int, count: Counter) -> list[str]:\n    if count(text) <= max_tokens:\n        return [text]\n    for sep in (\"\\n\\n\", \"\\n\", \". \", \" \", \"\"):\n        if sep and sep not in text:\n            continue\n        parts = [p for p in (text.split(sep) if sep else list(text)) if p.strip()]\n        if len(parts) <= 1:\n            continue\n        return merge(parts, sep, max_tokens, count)\n    return [text]\n",
+        "caption": "Recursive split keeps paragraphs and steps together"
+      },
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.166358,
+        "mrr": 0.358175,
+        "gold_pages_indexed": 0.918114,
+        "context_tokens": 1872.046296,
+        "ingest_ms_per_page": 265.646899
+      },
+      "measurement": {
+        "variant": "recursive_overlap",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "pypdf + OCR fallback",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "RapidOCR · CPU",
+            "col": 1,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "recursive 400 / 60 overlap",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@5 17%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "598 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "low-text page",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "cleared, shall report to and receive the CSS’s concurrence prior to entering the concurrent servicing area. (3) *Brief …",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "598 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "cleared, shall report to and receive the CSS’s concurrence prior to entering the concurrent servicing area. (3) *Brief …",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 14",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-aware",
+      "short": "Layout-aware",
+      "chapter": "technique",
+      "title": "Chunk by section with a layout model",
+      "body": [
+        "A layout model (Docling) labels every region of every page: section headers, paragraphs, list items, tables, page headers and footers. That turns a flat text stream into a document tree. Chunks now start at section headings, tables stay whole, running headers are dropped, and every chunk is prefixed with its heading path, e.g. *CHAPTER 1 > SUPPORT EQUIPMENT FOR CONCURRENT > 1.1 PERSONNEL AND PERSONNEL LOCAT*.",
+        "Recall@5 reaches **43%** (fixed windows on the same pages: 39%) and MRR 0.57. The price moves to ingestion: layout analysis takes 718 ms per page on CPU."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Heading paths are retrieval features. *Fuel servicing > Emergency procedures > Shutdown* inside the chunk matches the way people ask, even when the paragraph itself never repeats those words."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Docling layout analysis replaces pypdf"
+        },
+        {
+          "op": "add",
+          "text": "Section chunks with heading path prefix"
+        },
+        {
+          "op": "remove",
+          "text": "Running page headers and footers"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def section_chunks(items: list[LayoutItem], max_tokens: int, count: Counter) -> list[Chunk]:\n    chunks, path, buf = [], [], []\n    def flush():\n        if buf:\n            chunks.append(Chunk.join(\" > \".join(path), buf))\n            buf.clear()\n    for item in items:\n        if item.label == \"section_header\":\n            flush()\n            path[item.level - 1:] = [item.text]\n        elif item.label == \"table\":\n            flush()\n            chunks.extend(table_chunks(\" > \".join(path), item, count))\n        else:\n            if buf and count(buf, item) > max_tokens:\n                flush()\n            buf.append(item)\n    flush()\n    return chunks\n",
+        "caption": "Section chunking over layout items"
+      },
+      "in_production": [
+        "Layout services that return section headings, tables and reading order changed retrieval more than any embedding model swap we tried. Prefixing chunks with their heading path and keeping tables intact fixed most 'the answer is in the manual but search cannot find it' reports."
+      ],
+      "metrics": {
+        "recall_at_5": 0.430247,
+        "mrr": 0.572167,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1209.935185,
+        "ingest_ms_per_page": 717.637061
+      },
+      "measurement": {
+        "variant": "layout_sections",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "Docling layout model",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "headers removed",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "bitmap regions only",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections + heading path",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "844 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@5 43%",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "low-text page",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 1 > SUPPORT EQUIPMENT FOR CONCURRENT > 1.1 PERSONNEL AND PERSONNEL LOCATIONS. > WARNING (e) *Assist ARFF person…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "844 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 1 > SUPPORT EQUIPMENT FOR CONCURRENT > 1.1 PERSONNEL AND PERSONNEL LOCATIONS. > WARNING (e) *Assist ARFF person…",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 14",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "chunk-size",
+      "short": "Chunk size",
+      "chapter": "tradeoff",
+      "title": "Bigger sections: more recall, more context to pay for",
+      "body": [
+        "Allow sections up to 1,200 tokens instead of 400. Each retrieved chunk now covers more pages; recall@5 moves from 43% to 43% (no clear gain on this set).",
+        "Every query now carries **1,349 tokens** tokens of context instead of 1,210 tokens. Whatever generates the answer pays for those tokens on every request, and long chunks dilute the passage that matters."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Recall@k across different chunk sizes is not a fair fight: larger chunks see more pages per slot. Always report context tokens next to recall."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Section cap 400 to 1,200 tokens"
+        },
+        {
+          "op": "update",
+          "text": "Context tokens 1,210 tokens to 1,349 tokens"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.426543,
+        "mrr": 0.53455,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1348.990741,
+        "ingest_ms_per_page": 717.255992
+      },
+      "measurement": {
+        "variant": "layout_large",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "Docling layout model",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "bitmap regions only",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 1,200 tokens",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "726 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "1,349 tokens tokens",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "low-text page",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 5 > 6.10 EMERGENCY PROCEDURES. > Emergency procedures will be outlined in locally developed checklists if such …",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "726 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 5 > 6.10 EMERGENCY PROCEDURES. > Emergency procedures will be outlined in locally developed checklists if such …",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 46",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: fix ingestion before tuning retrieval",
+      "body": [
+        "Per-page **OCR fallback** did not raise gold-page coverage here (100% → 100%): the labeled pages already had a text layer. It still costs 269 ms per page vs 8 ms without OCR. **Layout-aware section chunks** raised recall@5 from 38% to 43% with the same embedding model and the same search.",
+        "Ingestion got slower (8 ms to 718 ms per page), but it runs once per document while retrieval runs on every query. Chunk size is a separate decision, measured in context tokens as well as recall."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Version your ingestion like code. Measure OCR on the pages your queries need; when gold coverage is already full, spend the next hour on chunk structure."
+      },
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "recall_at_5": 0.430247,
+        "mrr": 0.572167,
+        "gold_pages_indexed": 1.0,
+        "context_tokens": 1209.935185,
+        "ingest_ms_per_page": 717.637061
+      },
+      "measurement": {
+        "variant": "layout_sections",
+        "sample_size": 108
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "pdfs",
+            "kind": "document",
+            "label": "Technical orders",
+            "sublabel": "9 PDFs · 492 pages",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Text extraction",
+            "sublabel": "Docling layout model",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "headers removed",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "ocr",
+            "kind": "ocr",
+            "label": "OCR",
+            "sublabel": "bitmap regions only",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections + heading path",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "844 chunks",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Top-k search",
+            "sublabel": "exact cosine",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "recall@5 43%",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "Question",
+            "sublabel": "maintenance crew",
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "qrels",
+            "kind": "evaluator",
+            "label": "Relevant pages",
+            "sublabel": "human-verified",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "pdfs-parser",
+            "source": "pdfs",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "vector-retriever",
+            "source": "vector",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "question-retriever",
+            "source": "question",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-qrels",
+            "source": "retriever",
+            "target": "qrels",
+            "label": "score pages",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-ocr",
+            "source": "parser",
+            "target": "ocr",
+            "label": "< 200 chars",
+            "style": "dashed",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pages",
+            "path": [
+              "pdfs",
+              "parser"
+            ],
+            "kind": "event",
+            "label": "492 pages",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-req",
+            "path": [
+              "parser",
+              "ocr"
+            ],
+            "kind": "request",
+            "label": "low-text page",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ocr-res",
+            "path": [
+              "ocr",
+              "parser"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 1 > SUPPORT EQUIPMENT FOR CONCURRENT > 1.1 PERSONNEL AND PERSONNEL LOCATIONS. > WARNING (e) *Assist ARFF person…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "chunk",
+            "path": [
+              "parser",
+              "chunker"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "embed",
+            "path": [
+              "chunker",
+              "embedder"
+            ],
+            "kind": "event",
+            "label": "844 chunks",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "index",
+            "path": [
+              "embedder",
+              "vector"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Are Aircraft Rescue and Firefighting vehicles required whenever passengers are present during fueling operations involv…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "embed + top-5",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "CHAPTER 1 > SUPPORT EQUIPMENT FOR CONCURRENT > 1.1 PERSONNEL AND PERSONNEL LOCATIONS. > WARNING (e) *Assist ARFF person…",
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "retriever",
+              "qrels"
+            ],
+            "kind": "event",
+            "label": "hit: p. 14",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion (offline)",
+            "members": [
+              "pdfs",
+              "parser",
+              "ocr",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "query",
+            "label": "Query time",
+            "members": [
+              "question",
+              "retriever",
+              "qrels"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": false,
+    "run_date": "2026-11-30",
+    "lab_commit": "3dc33cf697d254367c7b45049be4b504930e3452",
+    "models": [
+      {
+        "role": "converter",
+        "name": "docling-serve 1.40.0 / RapidOCR"
+      },
+      {
+        "role": "converter",
+        "name": "pypdf 7.2.0"
+      },
+      {
+        "role": "embedder",
+        "name": "qwen3-embedding-8b"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "ViDoRe V3: Industrial reports",
+        "url": "https://huggingface.co/datasets/vidore/vidore_v3_industrial",
+        "license": "CC-BY-4.0",
+        "subset": "9 of 27 technical orders (492 pages); 108 English queries whose relevant pages are all in those documents",
+        "sample_size": 108,
+        "revision": "e26c864724f5dd71a3d7d739272d95637764cee9"
+      }
+    ],
+    "notes": "One pass per sample, n = 108 per step, seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Underlying documents: US Air Force technical orders, DISTRIBUTION STATEMENT A (approved for public release; distribution is unlimited). OCR threshold: pages with fewer than 200 characters in the text layer. Token counts use tiktoken o200k_base for chunking and the context-tokens metric. Costs at OpenCode Go list prices (embeddings only; no chat or judge). Ingest timings from `lab convert` with docling-serve CPU (RapidOCR); embedding excluded. Exported with --allow-stale."
+  }
+}
