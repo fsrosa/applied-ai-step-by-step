@@ -1,6 +1,6 @@
 # Architecture: Self-Hosted Infra
 
-Target state of `infra/`. Promote to `docs/architecture/infra/self-hosted-stack.md` once implemented.
+Current state of `infra/` (implemented 2026-11-30). Living copy: `docs/architecture/infra/self-hosted-stack.md`.
 
 ## 1. Context
 
@@ -44,6 +44,7 @@ flowchart TB
       LITELLM[litellm v1.111.1]
       LCACHE[(litellm-cache redis 7.4.12, LRU 64MB, ephemeral)]
       TEI[tei-rerank 1.10.0 cpu, bge-reranker-base]
+      FETCH[tei-model-fetch one-shot, curl]
     end
     subgraph obs [Langfuse v4.88.0]
       WEB[langfuse-web]
@@ -70,6 +71,7 @@ flowchart TB
   WORKER --> MINIO
   PERMS -.prepares dirs.-> CH
   PERMS -.prepares dirs.-> MINIO
+  FETCH -.streams model to cache.-> TEI
 ```
 
 | Component | Responsibility | Exposed to host | Persistence (`infra/data/…`) |
@@ -77,6 +79,7 @@ flowchart TB
 | LiteLLM | The only LLM entrypoint. Aliases → upstream models, prices, retries, lesson-8 fallbacks, opt-in cache, OTel export to Langfuse | `127.0.0.1:4000` | none (config is in git) |
 | litellm-cache | Exact-match response cache, evicts old entries | no | none |
 | TEI reranker | Cross-encoder scoring on CPU | `127.0.0.1:8080` | `tei-models/` (HF cache) |
+| tei-model-fetch (one-shot) | Streams the reranker files into the HF cache with curl before TEI starts (TEI's own downloader is OOM-killed on the Xet-backed 1.1 GB ONNX file); no-op once cached | no | `tei-models/` |
 | langfuse-web | UI, public API, OTLP ingest, headless init, public trace pages | `127.0.0.1:3000` (VPS: via Caddy) | — |
 | langfuse-worker | Moves ingested events into ClickHouse | `127.0.0.1:3030` | — |
 | langfuse-postgres | Users, orgs, projects, API keys, prompts, datasets | no | `langfuse-postgres/` |
@@ -108,13 +111,16 @@ sequenceDiagram
   GW->>OC: POST chat/completions model=deepseek-v4.1-flash (no gateway retries)
   OC-->>GW: completion + usage
   GW-->>Lab: completion + cost headers
-  GW--)LF: OTLP span (generation under T, llm_only scope)
-  Lab--)LF: SDK spans for T
+  GW--)LF: OTLP span (generation under T, llm_only scope, x-langfuse-ingestion-version 4)
+  Lab--)LF: SDK spans for T (OTLP)
   LF->>Q: enqueue
   W->>Q: consume
   W->>CH: write observations
   Note over Lab,CH: Trace T now shows the lab steps and the gateway generation in one tree
+  Lab->>LF: GET /api/public/v2/observations?traceId=T (real-time read path)
 ```
+
+Langfuse v4 runs in `events_only` mode: OTLP is the write path and Observations API v2 the real-time read path; the legacy `/api/public/traces/{id}`, `/api/public/observations` and ingestion endpoints are disabled.
 
 Rerank follows the same path, with `TEI` in place of OpenCode and no cache unless opted in. Embeddings follow the chat path.
 
@@ -145,6 +151,8 @@ flowchart TB
   PERMS[init-perms: completed] --> CH[clickhouse: healthy]
   PERMS --> MINIO[minio: healthy]
   PERMS --> LABDB[lab-postgres: healthy]
+  PERMS --> FETCH[tei-model-fetch: completed]
+  FETCH --> TEI
   LPG[langfuse-postgres: healthy] --> WEB[langfuse-web: healthy]
   LREDIS[langfuse-redis: healthy] --> WEB
   CH --> WEB
@@ -170,7 +178,7 @@ flowchart LR
   MK[Makefile] --> CLI
 ```
 
-Check order: preflight → container health → Langfuse (health, auth, ingest round-trip) → MinIO/ClickHouse → lab DB → LiteLLM (liveliness, aliases, cache ping) → rerank → *[key required]* chat, embed, trace-in-Langfuse, cache opt-in, fallback demo. With no key, the bracketed checks are skipped with one explicit banner.
+Check order: preflight → container health → Langfuse (health, auth, ingest round-trip) → MinIO/ClickHouse → lab DB → LiteLLM (liveliness, aliases, cache ping) → rerank (health, direct, via gateway) → gateway trace export (rerank span found by its `traceparent` in Langfuse) → *[key required]* chat, embed, trace-in-Langfuse, cache opt-in, fallback demo. With no key, the bracketed checks are skipped with one explicit banner.
 
 ## 7. Configuration sources
 
@@ -210,4 +218,4 @@ flowchart LR
 
 ## 9. Resource envelope
 
-Steady state ≈ 3.0–5.5 GB RAM across 10 containers (ceiling of limits ≈ 9.9 GB). Largest are ClickHouse, the reranker and Langfuse web. Minimum VPS: 4 vCPU / 8 GB + 4 GB swap / 80 GB SSD. Per-service numbers: `spec.md` §5.
+Measured steady state ≈ 5.5 GiB across 10 containers (ceiling of limits ≈ 11.4 GiB). Largest are the reranker (1.9 GiB: ONNX fp32 weights are held twice), ClickHouse and Langfuse web, then LiteLLM (~0.85–1 GiB). Minimum VPS: 4 vCPU / 8 GB + 4 GB swap / 80 GB SSD; 16 GB comfortable. Per-service numbers: `infra/README.md`.

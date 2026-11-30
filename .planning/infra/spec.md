@@ -359,10 +359,11 @@ Full smoke check list, in order: `preflight.env`, `docker.services_healthy`, `la
 | langfuse-redis | 256 MB | 10–30 MB |
 | langfuse-minio | 512 MB | 100–200 MB |
 | lab-postgres | 1.0 GB | 100–300 MB |
-| litellm (1 worker) | 1.0 GB | 350–700 MB |
+| litellm (1 worker) | 1.5 GB *(was 1.0; measured ~1 GiB at boot)* | measured 830 MiB–1.0 GiB |
 | litellm-cache | 128 MB | 5–70 MB |
-| tei-rerank (bge-reranker-base) | 1.5 GB | 0.9–1.4 GB (≈ 250 MB with MiniLM-L-6) |
-| **Total** | **≈ 9.9 GB ceiling** | **≈ 3.0–5.5 GB** |
+| tei-rerank (bge-reranker-base) | 2.5 GB *(was 1.5; see §9)* | measured 1.93 GiB (188 MiB with MiniLM-L-6) |
+| tei-model-fetch (one-shot) | 256 MB | exits after streaming the model |
+| **Total** | **≈ 11.4 GB ceiling** | **measured ≈ 5.5 GiB** |
 
 - **Local**: raise Docker Desktop memory from 7.75 GiB to ≥ 10 GiB (the host has 48 GB).
 - **VPS**: minimum 4 vCPU / 8 GB RAM + 4 GB swap / 80 GB SSD. Comfortable: 16 GB. Images ≈ 3.5–4.5 GB, the TEI model ≈ 1.1 GB, and the rest is trace and lesson data.
@@ -401,3 +402,20 @@ User action outside the repo: raise Docker Desktop memory to ≥ 10 GiB before t
 - **Model ids in `config.yaml`, not `.env`** (versioned, reviewable, recorded in provenance; `.env` holds only secrets and URLs).
 - **Namespaced `.env` variables** (shared root `.env` with the lab).
 - **Smoke toolkit in stdlib Python** (testable derivers, no deps, runs via `uv run --no-project`).
+
+## 9. Implementation Record (2026-11-30)
+
+Implemented as planned, with these deviations, each found by a spike or live run:
+
+1. **Make targets live in `infra/infra.mk`**, included by the root `Makefile` (`-include infra/infra.mk`), not appended to it. Root file untouched (ownership split between infra, lab and site agents).
+2. **New one-shot `tei-model-fetch`** (`infra/tei/fetch-model.sh`, TEI image, `curl`). TEI 1.10's built-in hub downloader buffers the Xet-backed 1.1 GB `onnx/model.onnx` in RAM and was OOM-killed even at a 4 GiB limit. The script streams the files into the HF cache layout (`models--BAAI--bge-reranker-base/{refs/main,snapshots/<sha>}`), and TEI then loads from the cache with `--model-id BAAI/bge-reranker-base` unchanged. It is idempotent (a `.complete` marker means no network on restart) and kept across `infra-reset`. The stack is now 10 long-running + 2 one-shot services.
+3. **TEI memory:** `bge-reranker-base` on ONNX/CPU needs 1.9 GiB steady with `--max-batch-tokens 2048 --max-client-batch-size 64 --tokenization-workers 2` (5.6 GiB with TEI defaults; 1024 tokens gives no further gain). Limit raised to 2.5 GiB. The model choice is binding (`.planning/decisions.md`), so it was kept; MiniLM-L-6 (188 MiB) stays the documented low-RAM alternative.
+4. **LiteLLM limit 1 → 1.5 GiB:** measured 1023 MiB right after boot and 830 MiB steady.
+5. **ClickHouse:** `opentelemetry_span_log` gets no `<ttl>`. Its default config sets `<engine>`, and the server refuses to start with both.
+6. **Langfuse web/worker get `HOSTNAME=0.0.0.0`** so their `127.0.0.1` healthchecks reach the Next/Express server. The official compose has no healthchecks for them.
+7. **Langfuse v4 is `events_only`:** `/api/public/traces/{id}`, `/api/public/observations` and `/api/public/ingestion` are disabled for reads. The smoke test writes via OTLP JSON (`POST /api/public/otel/v1/traces`, header `x-langfuse-ingestion-version: 4`) and reads via `GET /api/public/v2/observations?traceId=`.
+8. **Extra checks:** `rerank.health` (health-only), `rerank.direct` (Scenario 6, direct path) and `litellm.trace_export`. The last one sends the gateway rerank call with a `traceparent` and finds its GENERATION in Langfuse, which proves gateway → Langfuse OTel export without an LLM key.
+9. **Extra derivers:** `services_health_issues(states)` (the verdict on `docker compose ps -a` rows, kept out of the adapter) and `cosine(a, b)` (embedding non-degeneracy).
+10. **`classify_http_failure`:** without a DB, LiteLLM answers an unknown master key with **400 `No connected db.`**, so that body maps to "LiteLLM rejected LITELLM_MASTER_KEY". The alias rule matches `Invalid model name`, and upstream auth matches 401 / `AuthenticationError`.
+11. **`infra-test`** adds `-p no:cacheprovider`. The CI workflow runs exactly the two planned steps.
+12. **Check implementations** live in `infra/tools/probes.py` (`LiveProbes.run_check`), the Layer 3 adapter that the runner's `Probes` protocol injects.

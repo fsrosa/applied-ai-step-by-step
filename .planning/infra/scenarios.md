@@ -10,11 +10,11 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** Every service reports healthy. The Langfuse UI at `http://localhost:3000` accepts the admin email/password from `.env` with no signup or onboarding. The org `applied-ai` and project `lab` already exist, and the API keys in `.env` work. Smoke passes every non-LLM check and ends with a banner saying the LLM checks were skipped because `OPENCODE_API_KEY` is empty, plus how to fix it. Exit code 0.
 
 ### Acceptance Criteria
-- [ ] `docker compose ps` shows all 10 long-running services `healthy`; the one-shot permissions job exited 0.
-- [ ] No UI clicks were needed to get working Langfuse API keys.
-- [ ] The smoke output lists `llm.chat`, `llm.embed`, `llm.trace_in_langfuse`, `llm.cache_opt_in` and `llm.fallback_demo` as `SKIP` with reason "OPENCODE_API_KEY not set".
-- [ ] `rerank.via_gateway` and `langfuse.ingest_roundtrip` PASS without the key.
-- [ ] A cold start (image pull + reranker model download) finishes within the `--wait` timeout (10 min), and the time is recorded in `infra/README.md`.
+- [x] `docker compose ps` shows all 10 long-running services `healthy`; the one-shot permissions job exited 0. *(verified 2026-11-30: 10 healthy; one-shots `init-perms` and `tei-model-fetch` exited 0)*
+- [x] No UI clicks were needed to get working Langfuse API keys. *(verified 2026-11-30: org `applied-ai`, project `lab`, keys from `.env`; UI credential login returns a session)*
+- [x] The smoke output lists `llm.chat`, `llm.embed`, `llm.trace_in_langfuse`, `llm.cache_opt_in` and `llm.fallback_demo` as `SKIP` with reason "OPENCODE_API_KEY not set".
+- [x] `rerank.via_gateway` and `langfuse.ingest_roundtrip` PASS without the key.
+- [x] A cold start (image pull + reranker model download) finishes within the `--wait` timeout (10 min), and the time is recorded in `infra/README.md`. *(verified 2026-11-30: measured in parts, about 3 min: pulls ≈ 100 s, model fetch 48 s, healthy ≈ 20 s. The first attempt OOM-looped TEI, fixed by `tei-model-fetch`)*
 
 ---
 
@@ -37,9 +37,9 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** The earlier trace is still in Langfuse, the lab rows are still in Postgres, and Langfuse did not create a second org, project or user.
 
 ### Acceptance Criteria
-- [ ] The trace from before the restart can be opened by its id.
-- [ ] The lab table row count is unchanged.
-- [ ] Langfuse shows exactly one organization and one project.
+- [x] The trace from before the restart can be opened by its id.
+- [x] The lab table row count is unchanged.
+- [x] Langfuse shows exactly one organization and one project. *(verified 2026-11-30: 1 org, 1 project, 1 user, 1 API key in Langfuse Postgres)*
 
 ---
 
@@ -49,9 +49,9 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** All traces and lab data are gone. Langfuse re-creates the same org, project, user and keys from `.env`, so the lab works again without config changes. The downloaded reranker model is kept unless the author asks to delete it too.
 
 ### Acceptance Criteria
-- [ ] Without confirmation (no `CONFIRM=1`, prompt answered "no") nothing is deleted.
-- [ ] After reset + up, smoke passes with the same `.env`.
-- [ ] The reranker model is not downloaded again (by default).
+- [x] Without confirmation (no `CONFIRM=1`, prompt answered "no") nothing is deleted.
+- [x] After reset + up, smoke passes with the same `.env`.
+- [x] The reranker model is not downloaded again (by default). *(verified 2026-11-30: `tei-model-fetch: ... already cached`)*
 
 ---
 
@@ -61,9 +61,9 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** No container is started. The author sees one line per problem, naming the variable and the fix. The command exits with a distinct "configuration error" code.
 
 ### Acceptance Criteria
-- [ ] All three problems are reported in one run, not one per attempt.
-- [ ] An empty `OPENCODE_API_KEY` is a warning only and does not block startup.
-- [ ] If a required host port (3000, 4000, 5433, 8080, 9090) is taken by another program, preflight says which port and stops.
+- [x] All three problems are reported in one run, not one per attempt. *(verified 2026-11-30: exit 2)*
+- [x] An empty `OPENCODE_API_KEY` is a warning only and does not block startup.
+- [x] If a required host port (3000, 4000, 5433, 8080, 9090) is taken by another program, preflight says which port and stops. *(verified 2026-11-30: port 8080 held by another process: exit 2, 0 containers)*
 
 ---
 
@@ -73,9 +73,9 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** The sentence "Washington, D.C. is the capital of the United States." ranks first, with a relevance score, on CPU only.
 
 ### Acceptance Criteria
-- [ ] The top result is the Washington sentence.
-- [ ] The reranker also answers directly on `localhost:8080` (the documented fallback path).
-- [ ] Rerank latency for 4 short documents is recorded in `infra/README.md` as a CPU baseline.
+- [x] The top result is the Washington sentence. *(verified 2026-11-30: score 0.999)*
+- [x] The reranker also answers directly on `localhost:8080` (the documented fallback path).
+- [x] Rerank latency for 4 short documents is recorded in `infra/README.md` as a CPU baseline. *(verified 2026-11-30: 50–90 ms warm)*
 
 ---
 
@@ -98,7 +98,7 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 
 ### Acceptance Criteria
 - [ ] The second response carries the cache-hit marker; the first and third do not.
-- [ ] Cache memory is capped (64 MB) and old entries are evicted rather than crashing anything.
+- [x] Cache memory is capped (64 MB) and old entries are evicted rather than crashing anything. *(verified 2026-11-30: `maxmemory 67108864`, `allkeys-lru`; eviction itself not exercised)*
 - [ ] Langfuse tracing keeps working when the cache is full or restarted.
 
 ---
@@ -109,8 +109,8 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** The lab runs unchanged. The new upstream model id shows up both in the gateway's model info (for lesson provenance) and in Langfuse generations.
 
 ### Acceptance Criteria
-- [ ] The alias list returned by the gateway equals the documented list.
-- [ ] Model info for each alias shows the upstream model id and the configured price.
+- [x] The alias list returned by the gateway equals the documented list.
+- [x] Model info for each alias shows the upstream model id and the configured price. *(verified 2026-11-30: `/model/info` shows `openai/<id>` and the configured prices)*
 - [ ] Cost in Langfuse uses the configured price, not zero.
 
 ---
@@ -121,8 +121,8 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** Status shows each service with its health and marks the unhealthy one, without making any paid API call. The logs show that service's recent output and follow new lines.
 
 ### Acceptance Criteria
-- [ ] `infra-status` never calls the LLM upstream.
-- [ ] `infra-logs` without `SERVICE` shows all services.
+- [x] `infra-status` never calls the LLM upstream.
+- [x] `infra-logs` without `SERVICE` shows all services.
 
 ---
 
@@ -132,8 +132,8 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** Total steady memory is within the documented budget (≤ 5.5 GB), and no container is at its limit.
 
 ### Acceptance Criteria
-- [ ] The measured numbers per service are recorded in `infra/README.md`.
-- [ ] No container was killed for running out of memory during the smoke run.
+- [x] The measured numbers per service are recorded in `infra/README.md`. *(verified 2026-11-30: 5.5 GiB total)*
+- [x] No container was killed for running out of memory during the smoke run. *(verified 2026-11-30: 0 OOM kills, 0 restarts after the TEI fix)*
 
 ---
 
@@ -143,8 +143,8 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** The Langfuse auth check fails with an explanation: Langfuse only creates keys on first start, so either reset or copy the keys from the UI into `.env`.
 
 ### Acceptance Criteria
-- [ ] The message names both remedies.
-- [ ] Every check that depends on Langfuse auth is reported as skipped due to that failure, not as separate failures.
+- [x] The message names both remedies.
+- [x] Every check that depends on Langfuse auth is reported as skipped due to that failure, not as separate failures.
 
 ---
 
@@ -165,8 +165,8 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 **Then:** Both succeed. The extension version is reported as 0.8.7.
 
 ### Acceptance Criteria
-- [ ] Connecting from the host on port 5433 works with the `.env` credentials.
-- [ ] Langfuse's own Postgres is not reachable from the host (no port conflict with a local Postgres on 5432).
+- [x] Connecting from the host on port 5433 works with the `.env` credentials. *(verified 2026-11-30: `vector(1024)` table + HNSW index + kNN via psycopg from the host; extension 0.8.7)*
+- [x] Langfuse's own Postgres is not reachable from the host (no port conflict with a local Postgres on 5432). *(verified 2026-11-30: no published port)*
 
 ---
 
