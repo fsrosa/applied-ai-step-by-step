@@ -21,3 +21,12 @@ license = "Apache-2.0"
 "BFCL_v3_simple.json" = "fbc37b2ad252bf9af985582e0e07b456173fe627d957491472ea9cef5fb83158"
 "possible_answer/BFCL_v3_multiple.json" = "244e00ce9395df948bcafc7bee64e8f9c87ef70887587d83cae45b13699f3047"
 "possible_answer/BFCL_v3_simple.json" = "2911a2bc00df82c4f999ffa64fedb0164cb88e96212ffa5972087eb91fd496ee"
+
+[datasets."mteb/summeval"]
+name = "SummEval (Fabbri et al., 2021), MTEB copy"
+source = "mteb/summeval"
+revision = "bfc121155064afa2d81b5505682ffc0d96f4334c"
+license = "MIT"
+
+[datasets."mteb/summeval".files]
+"data/test-00000-of-00001-35901af5f6649399.parquet" = "7ff6f3f4d044223bd6922c5434d27bf28473950346fcfc2a3b7352c19163690e"
