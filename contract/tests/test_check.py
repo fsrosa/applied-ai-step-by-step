@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import CONTRACT_DIR, FIXTURE_PATH, TODAY, minimal_lesson_data
 
-from lesson_contract import Catalog, Lesson, canonical_json
+from lesson_contract import Catalog, Lesson, canonical_json, validate_repository
 from lesson_contract import issues as codes
 from lesson_contract.check import run_check
 from lesson_contract.cli import main
@@ -107,6 +107,25 @@ def test_a_ready_placeholder_lesson_is_rejected(tree: Path) -> None:
 def test_a_missing_catalog_is_reported(tree: Path) -> None:
     (tree / "lessons" / "catalog.json").unlink()
     assert check(tree) == [("catalog.json", codes.CATALOG_MISSING)]
+
+
+def test_the_lab_can_validate_lessons_without_caring_about_generated_schemas(tree: Path) -> None:
+    shutil.rmtree(tree / "schema")
+    assert run_check(tree / "lessons", None, TODAY) == []
+    assert validate_repository(tree / "lessons", TODAY) == []
+
+
+def test_validating_without_schemas_still_catches_broken_lessons(tree: Path) -> None:
+    (tree / "schema" / "lesson.schema.json").write_text("{}")
+    path = tree / "lessons" / f"{LESSON_ID}.json"
+    path.write_text(path.read_text().replace('"placeholder": false', '"placeholder": true'))
+
+    assert [(i.file, i.code) for i in validate_repository(tree / "lessons", TODAY)] == [
+        ("catalog.json", codes.READY_LESSON_INVALID)
+    ]
+    assert [i.code for i in run_check(tree / "lessons", None, TODAY)] == [
+        codes.READY_LESSON_INVALID
+    ]
 
 
 def test_fmt_rewrites_valid_files_and_leaves_invalid_ones_untouched(tree: Path) -> None:

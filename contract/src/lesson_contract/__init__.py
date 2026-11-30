@@ -1,5 +1,6 @@
 """Lesson contract: the only boundary between lab/ and site/."""
 
+from lesson_contract.check import run_check, validate_repository
 from lesson_contract.issues import ContractViolation, Issue
 from lesson_contract.models import (
     Badge,
@@ -61,4 +62,6 @@ __all__ = [
     "is_canonical",
     "lesson_issues",
     "repository_issues",
+    "run_check",
+    "validate_repository",
 ]

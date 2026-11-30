@@ -14,9 +14,17 @@ from lesson_contract.rules import CATALOG_FILE, repository_issues
 from lesson_contract.schema_gen import build_schemas
 
 
-def run_check(lessons_dir: Path, schema_dir: Path, today: dt.date) -> list[Issue]:
-    found = schema_freshness_issues(schema_dir)
+def run_check(lessons_dir: Path, schema_dir: Path | None, today: dt.date) -> list[Issue]:
+    """Full check. `schema_dir=None` skips schema freshness (G1), e.g. for the lab's export."""
+    found = schema_freshness_issues(schema_dir) if schema_dir is not None else []
+    found += validate_repository(lessons_dir, today)
+    return found
 
+
+def validate_repository(lessons_dir: Path, today: dt.date | None = None) -> list[Issue]:
+    """Lesson, catalog and cross-file rules for every file in `lessons_dir`; no generated files."""
+    today = today or dt.date.today()
+    found: list[Issue] = []
     files = {path.name: fs.read_text(path) for path in fs.list_json_files(lessons_dir)}
     lessons: dict[str, Lesson] = {}
     errors: dict[str, list[Issue]] = {}
