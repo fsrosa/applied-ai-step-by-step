@@ -5,6 +5,7 @@ The lesson contract (`contract/`) is the only boundary between the lab (`lab/`, 
 - **Source of truth:** Pydantic v2 models in `contract/src/lesson_contract/models.py`.
 - **Generated:** `contract/schema/{lesson,catalog}.schema.json` (JSON Schema 2020-12) and `contract/ts/{lesson,catalog}.ts` (via `json-schema-to-typescript`, pinned in `contract/package.json`). Never edit by hand.
 - **Seed data:** `contract/fixtures/structured-outputs-tool-calling.example.json` (8 steps, 6 metrics, placeholder numbers) and `lessons/catalog.json` (9 lessons in 4 tracks, all `coming_soon`).
+- **Golden formatting vectors:** `contract/fixtures/format-vectors.json` (`[{case, value, metric, expected}]`), tested by the contract's Python formatter and by the site's TypeScript formatter so metric values read identically everywhere.
 
 ## Components
 
@@ -55,9 +56,9 @@ Layering inside `contract/` (business rules live only in Layer 1; the `Lesson` a
 ```mermaid
 flowchart TB
     L4["Layer 4 · cli.py, Makefile, CI workflow, package.json scripts"]
-    L2["Layer 2 · check.py (run_check), fmt.py (run_fmt), parsing.py"]
+    L2["Layer 2 · check.py (run_check, validate_repository), fmt.py (run_fmt), parsing.py"]
     L3["Layer 3 · fs.py (read lessons, list files, write schema)"]
-    L1["Layer 1 · models.py, rules.py, issues.py, schema_gen.py, authoring.py (pure)"]
+    L1["Layer 1 · models.py, rules.py, issues.py, schema_gen.py, formatting.py, authoring.py (pure)"]
     L4 --> L2
     L2 --> L3
     L2 --> L1
@@ -182,7 +183,9 @@ Key conventions:
 - `body`, `callout.text`, `in_production` and `goals[].text` accept restricted inline Markdown (`` `code` ``, `**bold**`, `*em*`, `[text](https://…)`); raw HTML is rejected.
 - Metric values are ≥ 0; `percent` is stored as a fraction 0..1, `duration_ms` in milliseconds, `usd` in dollars. `null` = not measured at this step.
 - Grid: entities occupy one cell `(col, row)`, zero-based from the top-left, within `layout`. One entity per cell per step.
-- Canonical form: `model_dump_json(indent=2)` plus a trailing newline, with each step's metric keys in declared metric order.
+- Canonical form: `model_dump_json(indent=2)` plus a trailing newline, with each step's metric keys in declared metric order. `canonical_json` produces it for any contract model, the catalog included.
+- Provenance: `ModelRef.name` is the upstream model id resolved by the LiteLLM gateway (e.g. `gpt-6-luna`), never the gateway alias (e.g. `chat-small`), which is infra-internal and can be remapped; `ModelRef.role` says what the model did (`generator`, `judge`, `embedder`, …). `DatasetRef.revision` pins the dataset version used (e.g. a Hugging Face commit sha), `null` when the source has none.
+- Compatibility: `schema_version` stays `1` for additive changes. A new nullable field defaults to `null`, so older files still load; `lesson-contract fmt` adds the key.
 
 ## Validation rules
 
@@ -222,7 +225,11 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 1. **Snapshot diff.** On moving from step A to step B, compare scene entities by id: in A only → *exit*; in both with any changed field → *update* (position change → *move*); in B only → *enter*. Links diff the same way by id. Phases run in order: exits → updates/moves → enters → link changes → flows start. Deep-linking or jumping to step N renders N's snapshot directly (no intermediate animation).
 2. **Flows.** Group flows by `order`, ascending. Flows in a group start together; the next group starts when the slowest flow of the current group finishes. After the last group, pause briefly and loop the whole sequence while the step is visible. `request`/`response`/`event` tokens end with a success marker; `error` tokens end with a failure marker on the last path entity. Speed is a site constant unless `duration_ms` is present.
 3. **Metrics.** One chip per declared metric, in declared order. Values tween from the previous step's value. `delta = value(B) − value(A)` where A is the step immediately before B in reading order (also on deep links). No delta if either value is `null` or B is the first step. Classification: `improved` if (`better=up` and delta > 0) or (`better=down` and delta < 0); `regressed` if the opposite; `unchanged` if delta == 0. Colour comes only from this classification.
-4. **Formatting.** `percent`: `value × 100` with `precision` and `%`. `duration_ms`: `< 1000` → `N ms`, else seconds with one decimal. `usd`: `$` + `precision` decimals. `integer`/`decimal`: thousands separators + optional `unit`. `null`: `—`.
+4. **Formatting.** `percent`: `value × 100` with `precision` and `%`. `duration_ms`: `< 1000` → `N ms`, else seconds with one decimal. `usd`: `$` + `precision` decimals. `integer`/`decimal`: thousands separators + optional `unit`. `null`: `—`. Precisely, as implemented by `lesson_contract.format_value` and pinned by `contract/fixtures/format-vectors.json`:
+   - Compute in float64 (`value * 100` for percent, `value / 1000` for seconds), then round the exact binary value to the target decimals with ties away from zero: for values ≥ 0 that is JavaScript `toFixed` (not `Intl.NumberFormat`, not Python `round`). So `0.875` at 0 decimals → `88%`, `1.005` → `$1.00`, `2650 ms` → `2.6 s`.
+   - Every format groups thousands with `,` (`1,234.6 s`, `$1,234.50`, `4,900 tokens`) and pads decimals to the requested count.
+   - `duration_ms` picks the unit on the raw value: `< 1000` → `<n> ms` at `precision` decimals (`999.6` at precision 0 → `1,000 ms`); otherwise seconds with exactly one decimal.
+   - `integer`/`decimal` append ` <unit>` (one space) when `unit` is set; `null` → `—` (U+2014) with no unit.
 5. **Optional blocks.** Hide `callout`, `code`, `trace_url`, `measurement`, `in_production` when `null`/empty. Show a visible "illustrative numbers" banner when `provenance.placeholder` is `true`.
 6. **Catalog.** `ready` → linked lesson. `coming_soon` → visible, non-navigable "coming soon" entry (preview builds may link to it if a file exists).
 
@@ -245,7 +252,7 @@ stateDiagram-v2
 
 ## Using the contract
 
-**Lab (Python).** Depend on the package by path (`lesson-contract = { path = "../contract", editable = true }` under `[tool.uv.sources]`). Build models and write `canonical_json(lesson)`; an invalid lesson raises a `ValidationError` listing every issue.
+**Lab (Python).** Depend on the package by path (`lesson-contract = { path = "../contract", editable = true }` under `[tool.uv.sources]`). Build models and write `canonical_json(lesson)` (and `canonical_json(catalog)` when publishing); an invalid lesson raises a `ValidationError` listing every issue. After writing, `validate_repository(Path("lessons"))` runs every lesson, catalog and cross-file rule in-process without depending on generated schema files (`run_check(lessons_dir, schema_dir, today)` is the full check; `schema_dir=None` skips schema freshness).
 
 ```python
 from lesson_contract import Lesson, canonical_json
@@ -259,6 +266,6 @@ s = scene(
 )
 ```
 
-Public API: `lesson_contract` exports the models (`Lesson`, `Step`, `Scene`, `Entity`, `Link`, `Flow`, `Group`, `Badge`, `Callout`, `Change`, `CodeSnippet`, `Measurement`, `MetricDef`, `Goal`, `Layout`, `Provenance`, `ModelRef`, `DatasetRef`, `Catalog`, `Track`, `CatalogEntry`), `Issue`, `ContractViolation`, `canonical_json`, `is_canonical`, `lesson_issues`, `catalog_issues`, `repository_issues`. `lesson_contract.authoring` provides `entity`, `badge`, `link` (id defaults to `<source>-<target>`), `flow`, `sequence` (assigns ascending `order`; a tuple of flows plays together), `group`, `scene`, `step`, `added` / `updated` / `removed`, `callout`, `code`, `measured`, and `evolve` (re-validated copy with changes, for carrying an entity into the next step).
+Public API: `lesson_contract` exports the models (`Lesson`, `Step`, `Scene`, `Entity`, `Link`, `Flow`, `Group`, `Badge`, `Callout`, `Change`, `CodeSnippet`, `Measurement`, `MetricDef`, `Goal`, `Layout`, `Provenance`, `ModelRef`, `DatasetRef`, `Catalog`, `Track`, `CatalogEntry`), `Issue`, `ContractViolation`, `canonical_json`, `is_canonical`, `lesson_issues`, `catalog_issues`, `repository_issues`, `run_check`, `validate_repository`, `format_value`. `lesson_contract.authoring` provides `format_value(value, metric)` (spec formatting, for prose and badges), `entity`, `badge`, `link` (id defaults to `<source>-<target>`), `flow`, `sequence` (assigns ascending `order`; a tuple of flows plays together), `group`, `scene`, `step`, `added` / `updated` / `removed`, `callout`, `code`, `measured`, and `evolve` (re-validated copy with changes, for carrying an entity into the next step).
 
 **Site (TypeScript).** Import types only, straight from source, no build step: `import type { Lesson, Step, Entity } from "../contract/ts/lesson"` and `import type { Catalog } from "../contract/ts/catalog"` (or a tsconfig path alias such as `"@contract/*": ["../contract/ts/*"]`). Read lesson JSON at build time from `lessons/`; the site trusts `check` and does not re-validate at runtime. Both files declare their own `Id` alias; import each type from the file that defines it.
