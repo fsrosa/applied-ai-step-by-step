@@ -95,6 +95,18 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    `lab datasets lock <id>`. It refuses gated or private sources and license mismatches, and
    it pins the sha256 of each file in `lab/datasets.lock.toml` (committed). `InlineDataset`
    is for small datasets defined in code.
+   **Several datasets** (a second population, a corpus of PDFs): give the source an
+   `extra_infos` tuple of further `DatasetInfo`s. `lab datasets fetch|verify|lock` admit and
+   lock each one, `fetcher.file` reads any of them, and a sample names its own with a
+   `dataset` attribute (default: the primary `info.name`). Provenance lists every dataset with
+   the number of measured samples drawn from it (0 for a corpus the loader only reads). For
+   hosts that ask for politeness (arXiv), set `DatasetInfo(min_interval_s=3.0,
+   user_agent="applied-ai-lab/<version> (+<repo url>)")`: downloads are then sequential and
+   spaced.
+   **Sample sizes per stratum:** `default_sample={"traffic": 60, "guard_eval": 156}` selects a
+   seeded prefix of each named stratum (`--sample n` applies per stratum; `stratify` is
+   ignored), and `FnVariant(strata=frozenset({"traffic"}))` runs a variant only on those
+   strata, so its `sample_size` is its own count.
 3. **Variants.** Write one per measured step:
    `FnVariant(id, version, output_type, fn)`. Here `fn(sample, ctx, resources)` is an
    `async` function that returns a pydantic model. Inside it, refer to models only by role:
@@ -120,6 +132,21 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
      inside, and it must be the variant's last step: a measured call inside or after it
      stops the run with a configuration error
    - `ctx.supports(role, "supports_json_schema_strict")`, which reads the alias flags in `models.toml`
+   - **Gateway features (lesson 8 only).** `proxy={...}` on `ctx.chat`, `ctx.try_chat` and
+     `ctx.chat_model(..., proxy=...)` sends LiteLLM proxy keys (`cache`, `disable_fallbacks`,
+     `guardrails`, `metadata`, `tags`) at the top level of the body; `extra` goes to the
+     provider. A variant that relies on a fallback, the gateway cache or failures declares
+     `FnVariant(gateway=GatewayExpectations(fallback_to=..., cache=..., errors_as_data=...,
+     note=...))` and marks those calls `expect=True`. Covered calls may go only to the
+     `[gateway_demo]` aliases in `models.toml`; every other call keeps the strict checks (a
+     different served model is E11, a cache hit is E12). A covered fallback passes only to an
+     upstream of `fallback_to` with the `x-litellm-attempted-fallbacks` header; for
+     `proxy={"cache": {"use-cache": True}}` the lab sets the cache namespace to the
+     configuration (`lab-<config hash>`), and only those hits pass. Cache hits cost 0. The
+     `note` is appended to provenance. `ctx.try_chat(role, messages, ...)` (needs
+     `errors_as_data=True`) makes one attempt and returns a `GatewayError(kind, status,
+     message, latency_ms)` for a refused connection, timeout, 429, 5xx, guardrail block or
+     other 4xx instead of retrying or raising; the sample stays `ok` and the call costs 0.
 
    All of these are timed, priced, retried (retry time is excluded from latency), traced and
    ledgered for you. For the estimate, `FnVariant(estimate_fn=...)` returns
