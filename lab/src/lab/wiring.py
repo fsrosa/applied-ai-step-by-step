@@ -25,6 +25,7 @@ from lab.adapters.git import GitCli
 from lab.adapters.hf_dataset import DatasetSources
 from lab.adapters.langfuse_tracer import LangfuseTracer, NoopTracer
 from lab.adapters.litellm_gateway import LiteLLMGateway, TeiReranker
+from lab.adapters.opencode_usage import OpenCodeUsage
 from lab.adapters.replay_gateway import CassetteStore, RecordingGateway, ReplayGateway
 from lab.adapters.result_store import FsResultStore
 from lab.adapters.settings import Settings
@@ -135,6 +136,11 @@ def replay_deps(s: Settings, o: Overrides, lesson: LessonModule[Any, Any, Any]) 
     )
 
 
+def quota(s: Settings, http: httpx.AsyncClient | None = None) -> OpenCodeUsage | None:
+    """The OpenCode Go allowance probe; None without `OPENCODE_API_KEY`."""
+    return OpenCodeUsage(s.env.opencode_api_key, http=http) if s.env.opencode_api_key else None
+
+
 def gateway(s: Settings, http: httpx.AsyncClient | None = None) -> LiteLLMGateway:
     if not s.env.litellm_base_url or not s.env.litellm_master_key:
         raise ConfigError("LITELLM_BASE_URL and LITELLM_MASTER_KEY must be set for live runs")
@@ -146,6 +152,7 @@ def gateway(s: Settings, http: httpx.AsyncClient | None = None) -> LiteLLMGatewa
         upstreams=upstreams(s),
         dimensions={a: c.dimensions for a, c in s.models.aliases.items() if c.dimensions},
         http_client=http,
+        quota=quota(s, http),
     )
 
 
@@ -203,6 +210,7 @@ def live_deps(
     extra: dict[str, Any] = {}
     if s.env.pgvector_url:
         extra["vector_store"] = partial(_pg_store, s.env.pgvector_url)
+        extra["postgres_url"] = s.env.pgvector_url
     return _base(
         s,
         o,
@@ -214,5 +222,6 @@ def live_deps(
         reranker=reranker,
         tracer=tracer(s),
         resolve_upstreams=gw.resolve_upstreams,
+        quota=quota(s, http),
         **extra,
     )

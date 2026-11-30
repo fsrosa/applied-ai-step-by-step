@@ -186,6 +186,8 @@ def _render_estimate(summary: RunSummary, list_prices: bool) -> None:
         f"estimate US$ {est.total_usd:.4f} incl. safety factor {est.safety_factor:g},"
         f" {est.total_tokens:,} tokens{tail}"
     )
+    for warning in summary.warnings:
+        err.print(f"[yellow]warning: {warning}[/yellow]")
 
 
 def _render_run(summary: RunSummary, mode: str) -> None:
@@ -205,6 +207,8 @@ def _render_run(summary: RunSummary, mode: str) -> None:
         )
     console.print(table)
     if summary.status != "dry_run":
+        for warning in summary.warnings:
+            err.print(f"[yellow]warning: {warning}[/yellow]")
         spent = (
             f"spent US$ {summary.spent_usd:.4f}"
             if mode == "live"
@@ -271,6 +275,10 @@ def run(
     record_cassettes: Annotated[
         bool, typer.Option(help="Live: record the first samples as replay cassettes.")
     ] = False,
+    allow_peak: Annotated[
+        bool,
+        typer.Option(help="Live: start inside a provider surcharge window (the run is marked)."),
+    ] = False,
 ) -> None:
     """Measure every variant of a lesson on its seeded sample (cached samples are reused)."""
     if fake and offline:
@@ -287,6 +295,7 @@ def run(
         force=force,
         sequential=sequential,
         dry_run=dry_run,
+        allow_peak=allow_peak,
     )
     if fake or offline:
         deps = (wiring.fake_deps if fake else wiring.replay_deps)(s, state.overrides, lesson)

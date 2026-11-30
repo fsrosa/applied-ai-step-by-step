@@ -7,8 +7,8 @@ version = "2026-11-30-go-openrouter"
 source = "https://opencode.ai/inference/go/v1/models (cost.text.*); https://openrouter.ai/api/v1/models (pricing.*)"
 
 [models."deepseek-v4.1-flash"]            # chat-small, chat-resilient, demo-broken-primary
-input_per_mtok = 0.15                     # Go applies a 2x multiplier on weekdays 01-04 and 06-10 UTC;
-cached_input_per_mtok = 0.003             # list_cost then doubles. Schedule runs outside those windows.
+input_per_mtok = 0.15                     # Go bills 2x list inside [[surcharge_windows]] below
+cached_input_per_mtok = 0.003
 output_per_mtok = 0.60
 
 [models."google/gemini-3.1-flash-lite"]   # chat-small-backup, chat-alt (OpenRouter list price)
@@ -31,3 +31,12 @@ input_per_mtok = 0.01
 
 [models."BAAI/bge-reranker-base"]         # rerank, self-hosted TEI: no per-call price
 input_per_mtok = 0.0
+
+# Hours in which a provider bills `factor` x list. A live `lab run` refuses to start inside a window
+# that applies to one of the lesson's upstream models (`--allow-peak` overrides and marks the run);
+# `lab estimate` warns when a run would cross one. Days are UTC weekdays, spans are UTC, end exclusive.
+[[surcharge_windows]]                     # OpenCode Go: DeepSeek at 2x list (decisions, 2026-11-30)
+days = "mon-fri"
+utc = ["01:00-04:00", "06:00-10:00"]
+factor = 2.0
+models = ["deepseek-v4.1-flash"]

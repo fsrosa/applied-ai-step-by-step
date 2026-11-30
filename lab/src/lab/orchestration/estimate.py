@@ -15,6 +15,7 @@ from lab.orchestration.deps import Deps, VariantPlan
 
 WARMUP_PROMPT_TOKENS = 16
 WARMUP_COMPLETION_TOKENS = 1
+SECONDS_PER_CALL = 3.0
 EMBEDDING_ROLES = frozenset({"embedder", "reranker"})
 
 
@@ -77,6 +78,19 @@ def plan_calls(
                 )
             )
     return planned
+
+
+def projected_duration_s(
+    plans: Sequence[VariantPlan],
+    remaining: Mapping[str, Sequence[Any]],
+    concurrency: int | None,
+    deps: Deps,
+) -> float:
+    """Rough wall time of a live run, for the surcharge-window warning only."""
+    calls = sum(
+        len(remaining.get(p.variant.id, ())) * max(1.0, p.variant.expected_calls) for p in plans
+    )
+    return calls * SECONDS_PER_CALL / max(1, concurrency or deps.lab.concurrency)
 
 
 def estimate_plans(

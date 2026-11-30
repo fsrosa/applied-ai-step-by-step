@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel
 
 from lab.domain.types import ChatRequest, RunConfig
+
+# Fields added after the first runs were cached. Left out of the hash while they hold their
+# default, so adding a field never invalidates caches or cassettes that do not use it.
+ADDITIVE_CONFIG_FIELDS: tuple[str, ...] = ("alias_extras",)
+ADDITIVE_REQUEST_FIELDS: tuple[str, ...] = ()
 
 
 def _plain(obj: Any) -> Any:
@@ -29,10 +35,27 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _without_defaults(data: dict[str, Any], model: type[BaseModel], fields: Iterable[str]) -> None:
+    for name in fields:
+        info = model.model_fields[name]
+        default = info.get_default(call_default_factory=True)
+        if name in data and data[name] == _json(default):
+            del data[name]
+
+
+def _json(value: Any) -> Any:
+    return json.loads(canonical(value))
+
+
 def config_hash(config: RunConfig) -> str:
-    return sha256_hex(canonical(config))[:16]
+    data = config.model_dump(mode="json")
+    _without_defaults(data, RunConfig, ADDITIVE_CONFIG_FIELDS)
+    return sha256_hex(canonical(data))[:16]
 
 
 def request_hash(request: ChatRequest) -> str:
-    """Identifies a request for cassette lookup. The role is metadata, not part of the request."""
-    return sha256_hex(canonical(request.model_dump(mode="json", exclude={"role"})))[:24]
+    """Identifies a request for cassette lookup. The role and the provider session are
+    metadata, not part of the request; additive fields count only when set."""
+    data = request.model_dump(mode="json", exclude={"role", "session"})
+    _without_defaults(data, ChatRequest, ADDITIVE_REQUEST_FIELDS)
+    return sha256_hex(canonical(data))[:24]

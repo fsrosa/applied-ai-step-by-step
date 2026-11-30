@@ -96,7 +96,13 @@ def load_results(
             variant_id=variant_id,
             sample_size=sample_size,
             metrics=aggregate_variant(records, lesson.metrics, ctx),
-            diagnostics=variant_diagnostics(records, lesson.metrics, ctx, lesson.sample_seed),
+            diagnostics=variant_diagnostics(
+                records,
+                lesson.metrics,
+                ctx,
+                lesson.sample_seed,
+                reasoning_off=deps.models.reasoning_off(),
+            ),
             trace_url=trace_url(
                 deps.langfuse_public_url, deps.langfuse_project_id, rep.trace_id if rep else None
             ),
@@ -143,6 +149,12 @@ def _notes(
         f"Prices: lab/config/pricing.toml version {deps.pricing.version}.",
         *lesson.notes,
     ]
+    peak = sorted(v.variant_id for v in variants.values() if v.manifest.surcharge_window)
+    if peak:
+        notes.append(
+            f"Started inside a provider surcharge window ({', '.join(peak)}); cost figures use"
+            " list prices."
+        )
     if opts.allow_stale and any(i.code == codes.RUN_STALE for i in found):
         notes.append("Exported with --allow-stale.")
     if opts.allow_mixed_commits and any(i.code == codes.MIXED_COMMITS for i in found):

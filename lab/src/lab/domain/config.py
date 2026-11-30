@@ -6,9 +6,13 @@ from typing import Literal
 
 from pydantic import Field
 
-from lab.domain.types import BudgetLimits, Record
+from lab.domain.types import JSON, BudgetLimits, Record
 
 type Provider = Literal["opencode", "openrouter"]
+
+
+class ConfigError(RuntimeError):
+    """The lesson or the lab configuration asks for something the lab cannot measure."""
 
 
 class AliasConfig(Record):
@@ -18,6 +22,12 @@ class AliasConfig(Record):
     supports_json_schema_strict: bool = False
     rpm: int | None = None
     dimensions: int | None = None
+    # "off": the gateway deployment turns reasoning off; `lab doctor --probe` asserts zero
+    # reasoning tokens and `lab report` warns if a measured call shows any.
+    reasoning: Literal["off", "unchecked"] = "unchecked"
+    # Lab-side request extras (sent in `extra_body`), only for provider parameters the gateway
+    # cannot set per deployment. Part of the run configuration.
+    extra: dict[str, JSON] = Field(default_factory=dict)
 
 
 class LessonModelsConfig(Record):
@@ -42,6 +52,16 @@ class ModelsConfig(Record):
         if unknown:
             raise KeyError(f"alias(es) not in models.toml: {', '.join(unknown)}")
         return {a: self.aliases[a].expected_upstream for a in sorted(aliases)}
+
+    def alias_extras(self, aliases: set[str] | list[str]) -> dict[str, dict[str, JSON]]:
+        return {
+            a: dict(self.aliases[a].extra)
+            for a in sorted(aliases)
+            if a in self.aliases and self.aliases[a].extra
+        }
+
+    def reasoning_off(self) -> frozenset[str]:
+        return frozenset(a for a, c in self.aliases.items() if c.reasoning == "off")
 
 
 class TracingConfig(Record):

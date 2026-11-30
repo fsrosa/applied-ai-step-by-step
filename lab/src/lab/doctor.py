@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -19,15 +20,17 @@ from lab.adapters.clock import SystemClock
 from lab.adapters.dataset_lock import TomlDatasetLock
 from lab.adapters.git import GitCli
 from lab.adapters.litellm_gateway import GatewayRequestError, LiteLLMGateway
+from lab.adapters.opencode_usage import OpenCodeUsage, UsageUnavailableError
 from lab.adapters.settings import Settings
 from lab.adapters.spend_ledger import JsonlSpendLedger
 from lab.domain.budget import Abort, budget_decision, ledger_total
 from lab.domain.cost import call_cost, price_of
 from lab.domain.datasets import source_key
 from lab.domain.models import upstream_id
-from lab.domain.types import ChatRequest, Message, SpendEntry
+from lab.domain.types import ChatRequest, Message, SpendEntry, Usage
 from lab.lessons import EXAMPLES, REGISTRY
-from lab.ports import SpendLedger, TransportError
+from lab.orchestration.context import merge_extras
+from lab.ports import GATEWAY_SESSION, SpendLedger, TransportError
 
 type Status = Literal["ok", "warn", "fail", "skip"]
 
@@ -102,7 +105,9 @@ def _local(s: Settings, r: DoctorReport) -> None:
             else f"not locked: run `lab datasets lock {lesson.id}`",
         )
     if s.env.opencode_api_key:
-        r.add("provider key", "ok", "OPENCODE_API_KEY is set (used by the gateway only)")
+        r.add(
+            "provider key", "ok", "OPENCODE_API_KEY is set (gateway; the lab reads /v1/usage only)"
+        )
     else:
         r.add(
             "provider key",
@@ -236,7 +241,68 @@ async def _services(s: Settings, http: httpx.AsyncClient, r: DoctorReport) -> No
         r.add("tei", "ok" if ok else "fail", "TEI reachable" if ok else "TEI unreachable")
 
 
+async def _opencode_usage(s: Settings, http: httpx.AsyncClient, r: DoctorReport) -> None:
+    """OpenCode Go allowance (free GET): a `rate-limited` window stops every live run."""
+    if not s.env.opencode_api_key:
+        r.add("opencode.usage", "skip", "OPENCODE_API_KEY not set")
+        return
+    try:
+        usage = await OpenCodeUsage(s.env.opencode_api_key, http=http).read()
+    except UsageUnavailableError as exc:
+        r.add("opencode.usage", "warn", f"cannot read the Go allowance ({exc})")
+        return
+    spent = usage.exhausted()
+    if spent is not None:
+        r.add(
+            "opencode.usage",
+            "fail",
+            f"{usage.describe()}: live runs stop until the {spent.name} window resets",
+        )
+    elif usage.near_limit():
+        r.add("opencode.usage", "warn", f"{usage.describe()}: pace judge-heavy lessons")
+    else:
+        r.add("opencode.usage", "ok", usage.describe())
+
+
 PROBE_MAX_TOKENS = 16
+
+
+@dataclass
+class _ProbeSpend:
+    s: Settings
+    ledger: SpendLedger
+    clock: Callable[[], dt.datetime]
+    spent: float = 0.0
+
+    def refused(self, worst_usd: float) -> str | None:
+        total = ledger_total(self.ledger.entries())
+        decision = budget_decision(worst_usd, self.spent, total, self.s.lab.limits())
+        return decision.reason if isinstance(decision, Abort) else None
+
+    def charge(self, alias: str, usage: Usage, served: str, expected: str) -> None:
+        model = served if served in self.s.pricing.models else expected
+        usd = call_cost(usage, price_of(self.s.pricing, model))
+        self.spent += usd
+        self.ledger.append(
+            [
+                SpendEntry(
+                    ts=self.clock(),
+                    lesson="_doctor",
+                    variant=alias,
+                    kind="doctor",
+                    mode="live",
+                    usd=usd,
+                    prompt_tokens=usage.prompt_tokens,
+                    completion_tokens=usage.completion_tokens,
+                    pricing_version=self.s.pricing.version,
+                )
+            ]
+        )
+
+
+def _worst_usd(s: Settings, alias: str, calls: int) -> float:
+    price = price_of(s.pricing, s.models.aliases[alias].expected_upstream)
+    return calls * (200 * price.input_per_mtok + PROBE_MAX_TOKENS * price.output_per_mtok) / 1e6
 
 
 async def probe(
@@ -246,30 +312,86 @@ async def probe(
     r: DoctorReport,
     clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
 ) -> None:
-    """One tiny streamed request per chat alias plus seed / strict-schema probes on each."""
+    """Paid probes, all in one OpenCode Go session: capabilities per chat role alias, then
+    zero reasoning tokens on every alias declared `reasoning = "off"`."""
+    spend = _ProbeSpend(s, ledger, clock)
+    token = GATEWAY_SESSION.set(f"lab-doctor-{uuid.uuid4().hex[:12]}")
+    try:
+        if await _capability_probes(s, gw, spend, r):
+            await _reasoning_probes(s, gw, spend, r)
+    finally:
+        GATEWAY_SESSION.reset(token)
+
+
+async def _reasoning_probes(
+    s: Settings, gw: LiteLLMGateway, spend: _ProbeSpend, r: DoctorReport
+) -> None:
+    for alias in sorted(s.models.reasoning_off()):
+        name = f"reasoning {alias}"
+        missing = _missing_key(s, alias)
+        if missing:
+            r.add(name, "skip", f"{missing} is empty in .env")
+            continue
+        refused = spend.refused(_worst_usd(s, alias, 1))
+        if refused:
+            r.add(name, "fail", f"refused: {refused}")
+            return
+        req = ChatRequest(
+            role="doctor",
+            alias=alias,
+            messages=(Message(role="user", content="Reply with OK."),),
+            max_tokens=PROBE_MAX_TOKENS,
+            extra=merge_extras(alias, s.models, None),
+        )
+        try:
+            res = await gw.complete(req)
+        except (TransportError, GatewayRequestError) as exc:
+            r.add(name, "warn", f"could not check: {exc}")
+            continue
+        expected = s.models.aliases[alias].expected_upstream
+        spend.charge(alias, res.usage, res.upstream_model, expected)
+        tokens = res.usage.reasoning_tokens
+        served = "" if res.upstream_model == expected else f" (served by {res.upstream_model})"
+        if tokens:
+            r.add(
+                name,
+                "fail",
+                f"{alias} reported {tokens} reasoning tokens{served} but models.toml declares"
+                " reasoning off: fix the gateway deployment before measuring",
+            )
+        else:
+            r.add(name, "ok", f"0 reasoning tokens{served}")
+
+
+async def _capability_probes(
+    s: Settings, gw: LiteLLMGateway, spend: _ProbeSpend, r: DoctorReport
+) -> bool:
+    """One tiny streamed request per chat alias plus seed / strict-schema probes on each.
+    False when the budget guard refused (no further paid probes)."""
     chat_aliases = sorted(
         {a for role, a in s.models.roles.items() if role not in ("embedder", "reranker")}
     )
-    spent_run = 0.0
     for alias in chat_aliases:
         missing = _missing_key(s, alias)
         if missing:
             r.add(f"probe {alias}", "skip", f"{missing} is empty in .env")
             continue
         upstream = s.models.aliases[alias].expected_upstream
-        price = price_of(s.pricing, upstream)
-        worst = (200 * price.input_per_mtok + PROBE_MAX_TOKENS * price.output_per_mtok) / 1e6
-        total = ledger_total(ledger.entries())
-        decision = budget_decision(worst * 3, spent_run, total, s.lab.limits())
-        if isinstance(decision, Abort):
-            r.add(f"probe {alias}", "fail", f"refused: {decision.reason}")
-            return
+        refused = spend.refused(_worst_usd(s, alias, 3))
+        if refused:
+            r.add(f"probe {alias}", "fail", f"refused: {refused}")
+            return False
         base = [Message(role="user", content='Reply with the JSON {"ok": true}.')]
+        extra = merge_extras(alias, s.models, None)
         attempts: list[tuple[str, ChatRequest]] = [
             (
                 "stream",
                 ChatRequest(
-                    role="doctor", alias=alias, messages=tuple(base), max_tokens=PROBE_MAX_TOKENS
+                    role="doctor",
+                    alias=alias,
+                    messages=tuple(base),
+                    max_tokens=PROBE_MAX_TOKENS,
+                    extra=extra,
                 ),
             ),
             (
@@ -280,6 +402,7 @@ async def probe(
                     messages=tuple(base),
                     seed=1,
                     max_tokens=PROBE_MAX_TOKENS,
+                    extra=extra,
                 ),
             ),
             (
@@ -289,6 +412,7 @@ async def probe(
                     alias=alias,
                     messages=tuple(base),
                     max_tokens=PROBE_MAX_TOKENS,
+                    extra=extra,
                     response_format={
                         "type": "json_schema",
                         "json_schema": {
@@ -312,28 +436,13 @@ async def probe(
             except (TransportError, GatewayRequestError) as exc:
                 results.append(f"{label}: no ({exc})")
                 continue
-            usd = call_cost(res.usage, price)
-            spent_run += usd
-            ledger.append(
-                [
-                    SpendEntry(
-                        ts=clock(),
-                        lesson="_doctor",
-                        variant=alias,
-                        kind="doctor",
-                        mode="live",
-                        usd=usd,
-                        prompt_tokens=res.usage.prompt_tokens,
-                        completion_tokens=res.usage.completion_tokens,
-                        pricing_version=s.pricing.version,
-                    )
-                ]
-            )
+            spend.charge(alias, res.usage, res.upstream_model, upstream)
             served = "" if res.upstream_model == upstream else f", served by {res.upstream_model}"
             ttft = f"{res.ttft_ms:.0f} ms" if res.ttft_ms is not None else "n/a"
             results.append(f"{label}: yes (TTFT {ttft}{served})")
         failed = all(": no" in x for x in results)
         r.add(f"probe {alias}", "fail" if failed else "ok", "; ".join(results))
+    return True
 
 
 async def run_doctor(
@@ -347,6 +456,7 @@ async def run_doctor(
     client = http or httpx.AsyncClient()
     try:
         gateway_ok = await _gateway(s, client, report)
+        await _opencode_usage(s, client, report)
         await _langfuse(s, client, report)
         await _services(s, client, report)
         if with_probe:

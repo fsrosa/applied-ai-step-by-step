@@ -10,13 +10,16 @@ stack keeps the adapter mockable with respx.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from lab.adapters.opencode_usage import user_agent
 from lab.domain.models import upstream_id
+from lab.domain.opencode_go import looks_like_quota_error
 from lab.domain.types import (
     ChatRequest,
     ChatResult,
@@ -28,9 +31,18 @@ from lab.domain.types import (
     ToolSpec,
     Usage,
 )
-from lab.ports import CALL_SCOPE, Clock, ModelInfo, TransportError
+from lab.ports import (
+    CALL_SCOPE,
+    GATEWAY_SESSION,
+    Clock,
+    ModelInfo,
+    ProviderQuotaExhausted,
+    QuotaProbe,
+    TransportError,
+)
 
 COST_HEADER = "x-litellm-response-cost"
+SESSION_HEADER = "x-opencode-session"
 CACHE_HEADERS = ("x-litellm-cache-hit", "x-litellm-cache-key")
 
 
@@ -125,6 +137,7 @@ class LiteLLMGateway:
         upstreams: Mapping[str, str] | None = None,
         dimensions: Mapping[str, int] | None = None,
         http_client: httpx.AsyncClient | None = None,
+        quota: QuotaProbe | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._key = api_key
@@ -133,6 +146,9 @@ class LiteLLMGateway:
         self._timeout = timeout_s
         self._upstreams = dict(upstreams or {})  # alias -> upstream, when chunks echo the alias
         self._http = http_client or httpx.AsyncClient(timeout=timeout_s)
+        self._quota = quota
+        # Go rejects calls without a session; used only outside any run, prepare or doctor.
+        self._fallback_session = f"lab-adhoc-{uuid.uuid4().hex[:12]}"
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -142,9 +158,15 @@ class LiteLLMGateway:
             return self._upstreams.get(alias, alias)
         return upstream_id(reported)
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, session: str | None = None) -> dict[str, str]:
+        headers = {
+            "User-Agent": user_agent(),
+            SESSION_HEADER: session or GATEWAY_SESSION.get() or self._fallback_session,
+        }
         scope = CALL_SCOPE.get()
-        return {"traceparent": scope.traceparent} if scope and scope.traceparent else {}
+        if scope and scope.traceparent:
+            headers["traceparent"] = scope.traceparent
+        return headers
 
     async def complete(self, req: ChatRequest) -> ChatResult:
         kwargs: dict[str, Any] = {
@@ -178,11 +200,11 @@ class LiteLLMGateway:
         path = "/v1/chat/completions"
         try:
             async with self._http.stream(
-                "POST", f"{self._base}{path}", json=kwargs, headers=self._auth()
+                "POST", f"{self._base}{path}", json=kwargs, headers=self._auth(req.session)
             ) as resp:
                 if resp.status_code >= 400:
                     await resp.aread()
-                    self._raise_for(path, resp)
+                    await self._raise_for(path, resp)
                 headers = resp.headers
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
@@ -259,15 +281,29 @@ class LiteLLMGateway:
             upstream_model=self._served(alias, body.get("model")),
         )
 
-    def _auth(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._key}", **self._headers()}
+    def _auth(self, session: str | None = None) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._key}", **self._headers(session)}
 
-    @staticmethod
-    def _raise_for(path: str, resp: httpx.Response) -> None:
+    async def _raise_for(self, path: str, resp: httpx.Response) -> None:
+        if resp.status_code == 429:
+            await self._raise_if_quota_exhausted(path, resp)
         transport = _status_error(path, resp)
         if transport is not None:
             raise transport
         raise GatewayRequestError(f"{path}: HTTP {resp.status_code}: {resp.text[:500]}")
+
+    async def _raise_if_quota_exhausted(self, path: str, resp: httpx.Response) -> None:
+        """A 429 is pacing (retried) unless Go's allowance is spent: the body says so, or
+        `/v1/usage` reports a `rate-limited` window."""
+        usage = await self._quota() if self._quota is not None else None
+        window = usage.exhausted() if usage is not None else None
+        if window is not None:
+            raise ProviderQuotaExhausted(
+                f"{path}: OpenCode Go allowance exhausted ({window.describe()})",
+                resets_at=window.resets_at,
+            )
+        if looks_like_quota_error(resp.status_code, resp.text):
+            raise ProviderQuotaExhausted(f"{path}: provider allowance exhausted: {resp.text[:200]}")
 
     async def _post(self, path: str, payload: dict[str, Any]) -> httpx.Response:
         try:
@@ -277,7 +313,7 @@ class LiteLLMGateway:
         except httpx.TransportError as exc:
             raise TransportError(f"{path}: connection error: {exc}") from exc
         if resp.status_code >= 400:
-            self._raise_for(path, resp)
+            await self._raise_for(path, resp)
         return resp
 
     async def rerank(

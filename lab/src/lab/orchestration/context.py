@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from lab.domain.budget import Abort, budget_decision
-from lab.domain.config import ModelsConfig
+from lab.domain.config import ConfigError, ModelsConfig
 from lab.domain.cost import PricingMissingError, call_cost, price_of
 from lab.domain.hashing import request_hash
 from lab.domain.types import (
@@ -36,6 +36,7 @@ from lab.orchestration.retry import Attempted, RetryPolicy, TransportExhaustedEr
 from lab.ports import (
     ChatGateway,
     Clock,
+    DatasetFetcher,
     EmbeddingBackend,
     KeywordIndex,
     RerankBackend,
@@ -434,6 +435,21 @@ class ToolMeter:
         return ToolMeteringCallback(self)
 
 
+def merge_extras(
+    alias: str, models: ModelsConfig, extra: Mapping[str, JSON] | None
+) -> dict[str, JSON]:
+    """The alias's lab-side extras (models.toml) plus the request's; a key set by both is a
+    configuration error rather than a silent override."""
+    cfg = models.aliases.get(alias)
+    base = dict(cfg.extra) if cfg else {}
+    clash = sorted(set(base) & set(extra or {}))
+    if clash:
+        raise ConfigError(
+            f"request sets {', '.join(clash)}, which models.toml already sets for alias {alias}"
+        )
+    return base | dict(extra or {})
+
+
 @dataclass(frozen=True)
 class RequestDefaults:
     temperature: float
@@ -497,9 +513,10 @@ class RunContext:
         max_tokens: int | None = None,
         extra: Mapping[str, JSON] | None = None,
     ) -> ChatRequest:
+        alias = self.model(role)
         return ChatRequest(
             role=role,
-            alias=self.model(role),
+            alias=alias,
             messages=tuple(messages),
             tools=tuple(tools),
             tool_choice=tool_choice,
@@ -507,7 +524,7 @@ class RunContext:
             temperature=self._defaults.temperature if temperature is None else temperature,
             seed=self._defaults.seed if self.supports(role, "supports_seed") else None,
             max_tokens=max_tokens or self._defaults.max_tokens,
-            extra=dict(extra or {}),
+            extra=merge_extras(alias, self._models, extra),
         )
 
     async def chat(self, role: str, messages: Sequence[Message], **kwargs: Any) -> ChatResult:
@@ -534,7 +551,11 @@ class ArtifactCache:
 @dataclass
 class PrepareContext:
     """For one-off setup: indexing a corpus, embedding a tool catalog. Calls are metered under
-    the `prepare` spend kind: counted in the budget, not in step metrics."""
+    the `prepare` spend kind: counted in the budget, not in step metrics.
+
+    `prepare` receives only the selected samples, but `artifacts` is keyed by lesson,
+    `prepare_version` and dataset revision, not by selection: anything cached there must be
+    derived from the full pinned files (`files`), never from the selected samples."""
 
     llm: MeteredGateway
     embedder: MeteredEmbedder | None
@@ -542,3 +563,7 @@ class PrepareContext:
     keyword_index: Callable[[], KeywordIndex]
     artifacts: ArtifactCache
     roles: Mapping[str, str]
+    clock: Clock
+    files: DatasetFetcher  # verified, cached files of the lesson's locked datasets
+    reranker: MeteredReranker | None = None  # role `reranker`, spend kind `prepare`
+    postgres_url: str | None = None  # the lab Postgres in live mode; None in fake and replay

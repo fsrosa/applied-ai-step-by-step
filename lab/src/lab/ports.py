@@ -27,10 +27,12 @@ from lab.domain.types import (
 
 if TYPE_CHECKING:
     from lab.domain.datasets import LockEntry, SourceMeta
+    from lab.domain.opencode_go import GoUsage
     from lab.lesson_api import DatasetInfo
 
 __all__ = [
     "CALL_SCOPE",
+    "GATEWAY_SESSION",
     "CallScope",
     "ChatGateway",
     "ChatRequest",
@@ -47,6 +49,8 @@ __all__ = [
     "KeywordDoc",
     "KeywordIndex",
     "ModelInfo",
+    "ProviderQuotaExhausted",
+    "QuotaProbe",
     "RerankBackend",
     "ResultStore",
     "SpanHandle",
@@ -71,6 +75,16 @@ class FatalGatewayError(Exception):
     """Stops the whole run instead of failing one sample (e.g. a replay cassette miss)."""
 
 
+class ProviderQuotaExhausted(FatalGatewayError):
+    """The provider's subscription allowance is spent (OpenCode Go `rate-limited`). Never
+    retried: the run stops, completed samples stay cached, and a rerun resumes from them."""
+
+    def __init__(self, message: str, *, resets_at: dt.datetime | None = None) -> None:
+        reset = f"; resets {resets_at:%Y-%m-%d %H:%M} UTC" if resets_at else ""
+        super().__init__(f"{message}{reset}; rerun later, cached samples are kept")
+        self.resets_at = resets_at
+
+
 @dataclass(frozen=True)
 class CallScope:
     """What the runner is measuring right now; set per sample task (asyncio copies contexts)."""
@@ -83,6 +97,16 @@ class CallScope:
 
 
 CALL_SCOPE: ContextVar[CallScope | None] = ContextVar("lab_call_scope", default=None)
+
+# The provider session every gateway call made in this context belongs to (OpenCode Go's
+# `x-opencode-session`): one per sample, one for prepare, one for warmup.
+GATEWAY_SESSION: ContextVar[str | None] = ContextVar("lab_gateway_session", default=None)
+
+
+class QuotaProbe(Protocol):
+    """Reads the provider allowance (OpenCode Go `/v1/usage`); None when it cannot be read."""
+
+    async def __call__(self) -> GoUsage | None: ...
 
 
 class ChatGateway(Protocol):

@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import respx
 
+from lab.adapters.opencode_usage import USAGE_URL
 from lab.adapters.settings import LAB_DIR, REPO_ROOT, Env, Paths, Settings, load_settings
 from lab.adapters.spend_ledger import JsonlSpendLedger
 from lab.doctor import run_doctor
@@ -74,15 +75,36 @@ async def test_alias_served_by_another_model_fails(tmp_path: Path) -> None:
     assert "judge -> deepseek-v4.1-flash" in checks["aliases"].detail
 
 
-def _sse() -> bytes:
+def _sse(reasoning: int = 0) -> bytes:
+    usage: dict[str, Any] = {"prompt_tokens": 20, "completion_tokens": 3 + reasoning}
+    if reasoning:
+        usage["completion_tokens_details"] = {"reasoning_tokens": reasoning}
     chunks = [
         {
             "model": "x",
             "choices": [{"index": 0, "delta": {"content": "{}"}, "finish_reason": "stop"}],
         },
-        {"model": "x", "choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 3}},
+        {"model": "x", "choices": [], "usage": usage},
     ]
     return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+
+
+def _usage(percent: float = 12, status: str = "ok") -> respx.Route:
+    return respx.get(USAGE_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "usage": {
+                    "rolling": {
+                        "status": status,
+                        "percent": percent,
+                        "resetsAt": "2026-11-30T20:23:49.000Z",
+                    },
+                    "weekly": {"status": "ok", "percent": 3, "resetsAt": "2026-12-07T00:00:00Z"},
+                }
+            },
+        )
+    )
 
 
 @respx.mock
@@ -90,21 +112,75 @@ async def test_probe_records_doctor_spend(tmp_path: Path) -> None:
     s = _settings(tmp_path, opencode_api_key="oc-test", openrouter_api_key="or-test")
     respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
     respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
-    respx.post(f"{BASE}/v1/chat/completions").mock(
+    _usage()
+    chat = respx.post(f"{BASE}/v1/chat/completions").mock(
         return_value=httpx.Response(
             200, content=_sse(), headers={"content-type": "text/event-stream"}
         )
     )
     report = await run_doctor(s, http=httpx.AsyncClient(), with_probe=True)
-    probes = [c for c in report.checks if c.name.startswith("probe ")]
+    probes = [c for c in report.checks if c.name.startswith(("probe ", "reasoning "))]
     assert probes and all(c.status == "ok" for c in probes)
     entries = JsonlSpendLedger(s.paths.ledger).entries()
     assert entries and {e.kind for e in entries} == {"doctor"}
+    sessions = {c.request.headers["x-opencode-session"] for c in chat.calls}
+    assert len(sessions) == 1 and next(iter(sessions)).startswith("lab-doctor-")
+
+
+@respx.mock
+async def test_doctor_fails_when_a_reasoning_off_alias_reports_reasoning_tokens(
+    tmp_path: Path,
+) -> None:
+    s = _settings(tmp_path, opencode_api_key="oc-test", openrouter_api_key="or-test")
+    respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
+    respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
+    _usage()
+    respx.post(f"{BASE}/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200, content=_sse(reasoning=37), headers={"content-type": "text/event-stream"}
+        )
+    )
+    report = await run_doctor(s, http=httpx.AsyncClient(), with_probe=True)
+    check = _by_name(report)["reasoning chat-small"]
+    assert check.status == "fail"
+    assert "37 reasoning tokens" in check.detail and "chat-small" in check.detail
+    assert report.exit_code == 3
+
+
+@respx.mock
+async def test_doctor_usage_check_is_skipped_without_a_key(tmp_path: Path) -> None:
+    respx.get(f"{BASE}/health/liveliness").mock(side_effect=httpx.ConnectError("refused"))
+    usage = _usage()
+    checks = _by_name(await run_doctor(_settings(tmp_path), http=httpx.AsyncClient()))
+    assert checks["opencode.usage"].status == "skip"
+    assert not usage.called
+
+
+@respx.mock
+async def test_doctor_shows_the_remaining_go_allowance(tmp_path: Path) -> None:
+    respx.get(f"{BASE}/health/liveliness").mock(side_effect=httpx.ConnectError("refused"))
+    usage = _usage(percent=12)
+    s = _settings(tmp_path, opencode_api_key="oc-test")
+    check = _by_name(await run_doctor(s, http=httpx.AsyncClient()))["opencode.usage"]
+    assert check.status == "ok" and "rolling 12%" in check.detail and "weekly 3%" in check.detail
+    sent = usage.calls.last.request
+    assert sent.headers["user-agent"].startswith("applied-ai-lab/")
+    assert sent.headers["authorization"] == "Bearer oc-test"
+
+
+@respx.mock
+async def test_doctor_fails_when_the_go_allowance_is_rate_limited(tmp_path: Path) -> None:
+    respx.get(f"{BASE}/health/liveliness").mock(side_effect=httpx.ConnectError("refused"))
+    _usage(percent=100, status="rate-limited")
+    s = _settings(tmp_path, opencode_api_key="oc-test")
+    check = _by_name(await run_doctor(s, http=httpx.AsyncClient()))["opencode.usage"]
+    assert check.status == "fail" and "rolling window resets" in check.detail
 
 
 @respx.mock
 async def test_probe_skips_openrouter_aliases_without_their_key(tmp_path: Path) -> None:
     s = _settings(tmp_path, opencode_api_key="oc-test")
+    _usage()
     respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
     respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
     chat = respx.post(f"{BASE}/v1/chat/completions").mock(
@@ -141,6 +217,7 @@ async def test_probe_is_refused_near_the_total_cap(tmp_path: Path) -> None:
     )
     respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
     respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
+    _usage()
     chat = respx.post(f"{BASE}/v1/chat/completions")
     report = await run_doctor(s, http=httpx.AsyncClient(), with_probe=True)
     probes = [c for c in report.checks if c.name.startswith("probe ")]

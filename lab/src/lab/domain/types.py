@@ -6,7 +6,7 @@ import datetime as dt
 from typing import Literal
 
 from lesson_contract import Measurement, MetricDef, Provenance
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
 type ScoreValue = float | bool | None
@@ -79,6 +79,9 @@ class ChatRequest(Record):
     seed: int | None = None
     max_tokens: int | None = None
     extra: dict[str, JSON] = Field(default_factory=dict)
+    # OpenCode Go session (`x-opencode-session`). Not part of the request hash: replay matches
+    # whatever session the recording had. None: the gateway uses the current `GATEWAY_SESSION`.
+    session: str | None = None
 
 
 class ChatResult(Record):
@@ -179,6 +182,9 @@ class RunConfig(Record):
     concurrency: int
     prepare_version: str = "1"
     measurement_version: str = "1"
+    # Fields below are additive: `config_hash` leaves them out while they hold their default,
+    # so configurations that do not use them keep their hash.
+    alias_extras: dict[str, dict[str, JSON]] = Field(default_factory=dict)
 
 
 class RunManifest(Record):
@@ -194,6 +200,8 @@ class RunManifest(Record):
     pricing_version: str
     variant_source_digest: str
     sample_ids: list[str]  # selected sample, in selection order
+    # Set when a live run was started inside a provider surcharge window (`--allow-peak`).
+    surcharge_window: str | None = None
 
 
 class RunKey(Record):
@@ -222,10 +230,70 @@ class Price(Record):
         )
 
 
+class SurchargeWindow(Record):
+    """Hours in which a provider bills `factor` x list (OpenCode Go: DeepSeek, weekdays)."""
+
+    days: str = "mon-fri"  # a range ("mon-fri") or a list ("sat,sun")
+    utc: tuple[str, ...]  # "HH:MM-HH:MM", end exclusive
+    factor: float
+    models: tuple[str, ...] = ()  # upstream ids it applies to; empty = every model
+
+    @field_validator("days")
+    @classmethod
+    def _days_parse(cls, value: str) -> str:
+        weekdays(value)
+        return value
+
+    @field_validator("utc")
+    @classmethod
+    def _spans_parse(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for span in value:
+            minute_span(span)
+        return value
+
+    def label(self) -> str:
+        return f"{self.days} {', '.join(self.utc)} UTC ({self.factor:g}x)"
+
+
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def weekdays(spec: str) -> frozenset[int]:
+    """`"mon-fri"` -> {0..4}; `"sat,sun"` -> {5, 6} (Monday = 0)."""
+    out: set[int] = set()
+    for part in spec.lower().replace(" ", "").split(","):
+        first, _, last = part.partition("-")
+        if first not in _DAYS or (last and last not in _DAYS):
+            raise ValueError(f"bad day spec '{spec}' (use e.g. 'mon-fri' or 'sat,sun')")
+        a, b = _DAYS.index(first), _DAYS.index(last or first)
+        out.update(range(a, b + 1) if a <= b else [*range(a, 7), *range(0, b + 1)])
+    return frozenset(out)
+
+
+def minute_span(span: str) -> tuple[int, int]:
+    """`"06:00-10:00"` -> (360, 600), minutes of the UTC day, end exclusive."""
+
+    def minutes(hhmm: str) -> int:
+        h, _, m = hhmm.partition(":")
+        value = int(h) * 60 + int(m or 0)
+        if not 0 <= value <= 24 * 60:
+            raise ValueError
+        return value
+
+    try:
+        start, end = (minutes(x) for x in span.split("-"))
+    except ValueError:
+        raise ValueError(f"bad UTC span '{span}' (use 'HH:MM-HH:MM')") from None
+    if end <= start:
+        raise ValueError(f"UTC span '{span}' must end after it starts")
+    return start, end
+
+
 class PricingTable(Record):
     version: str
     source: str = ""
     models: dict[str, Price]
+    surcharge_windows: list[SurchargeWindow] = Field(default_factory=list)
 
 
 class BudgetLimits(Record):

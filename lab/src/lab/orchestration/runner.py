@@ -15,10 +15,12 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from lab.domain.budget import Abort, Proceed, budget_decision, project_spend
+from lab.domain.opencode_go import prepare_session, sample_session, warmup_session
 from lab.domain.provenance import NO_COMMIT
 from lab.domain.runs import mode_transition
 from lab.domain.sampling import select_sample
 from lab.domain.scheduling import interleave, sequential
+from lab.domain.surcharge import active_window, first_overlap
 from lab.domain.types import (
     WARMUP_ROLE,
     BudgetEstimate,
@@ -44,11 +46,19 @@ from lab.orchestration.context import (
     RunContext,
     SampleRecorder,
     ToolMeter,
+    merge_extras,
 )
 from lab.orchestration.deps import ConfigError, Deps, VariantPlan, plan_variants
-from lab.orchestration.estimate import chat_aliases, estimate_plans
+from lab.orchestration.estimate import chat_aliases, estimate_plans, projected_duration_s
 from lab.orchestration.retry import RetryPolicy, TransportExhaustedError
-from lab.ports import CALL_SCOPE, CallScope, FatalGatewayError, TransportError
+from lab.ports import (
+    CALL_SCOPE,
+    GATEWAY_SESSION,
+    CallScope,
+    FatalGatewayError,
+    ProviderQuotaExhausted,
+    TransportError,
+)
 
 type RunStatus = Literal["complete", "aborted", "refused", "unhealthy", "dry_run", "up_to_date"]
 EXIT_CODES: dict[str, int] = {
@@ -70,6 +80,7 @@ class RunOptions:
     force: bool = False
     sequential: bool = False
     dry_run: bool = False
+    allow_peak: bool = False  # live: start even inside a provider surcharge window
 
 
 @dataclass
@@ -95,6 +106,7 @@ class RunSummary:
     ledger_total_usd: float = 0.0
     total_cap_usd: float = 0.0
     run_cap_usd: float = 0.0
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -182,6 +194,25 @@ async def run_lesson(
     decision = budget_decision(
         estimate.total_usd, 0.0, ledger_total, limits, tokens=estimate.total_tokens
     )
+    models = set(upstreams.values())
+    now = deps.clock.now()
+    window = active_window(now, deps.pricing.surcharge_windows, models)
+    duration = projected_duration_s(
+        plans, {w.plan.variant.id: list(w.samples.values()) for w in works}, opts.concurrency, deps
+    )
+    ahead = first_overlap(
+        now, now + dt.timedelta(seconds=duration), deps.pricing.surcharge_windows, models
+    )
+    if window is not None:
+        summary.warnings.append(
+            f"now is inside the surcharge window {window.label()}: a live run refuses to start"
+            " (--allow-peak overrides, and the run is marked)"
+        )
+    elif ahead is not None:
+        summary.warnings.append(
+            f"a run started now lasts about {duration / 60:.0f} min and crosses the surcharge"
+            f" window {ahead.label()}"
+        )
     if opts.dry_run:
         if isinstance(decision, Abort):
             summary.reason = decision.reason
@@ -190,6 +221,29 @@ async def run_lesson(
         summary.status, summary.reason = "refused", f"estimate refused: {decision.reason}"
         return summary
     assert isinstance(decision, Proceed)
+    surcharge: str | None = None
+    if deps.mode == "live" and window is not None:
+        if not opts.allow_peak:
+            summary.status = "refused"
+            summary.reason = (
+                f"inside the surcharge window {window.label()} for"
+                f" {', '.join(sorted(set(window.models) & models) or models)}: cost chips would"
+                " depend on the hour; run outside it or pass --allow-peak"
+            )
+            return summary
+        surcharge = window.label()
+    if deps.mode == "live" and deps.quota is not None:
+        usage = await deps.quota()
+        spent = usage.exhausted() if usage is not None else None
+        if spent is not None:
+            summary.status = "refused"
+            summary.reason = f"OpenCode Go allowance is exhausted: {spent.describe()}"
+            return summary
+        if usage is not None and usage.near_limit():
+            summary.warnings.append(
+                "OpenCode Go allowance near its limit: "
+                + "; ".join(w.describe() for w in usage.near_limit())
+            )
 
     pending = [w for w in works if w.samples]
     commit = deps.git.head_commit() or NO_COMMIT
@@ -220,16 +274,20 @@ async def run_lesson(
             models=deps.models,
             generations_from_lab=deps.lab.tracing.generations == "lab",
         )
+        stamp = _Stamp(commit, dirty, started, surcharge)
         for w in works:
             if w.summary.status == "reset":
                 deps.store.reset(w.plan.key)
-            _write_manifest(deps, w, selected_ids, commit, dirty, started, "running", None)
+            _write_manifest(deps, w, selected_ids, stamp, "running", None)
 
-        await _warmup(roles, metering, deps)
-        resources = await _prepare(lesson, selected, roles, metering, deps)
-        outcome = await _execute(
-            lesson, works, selected_ids, roles, metering, deps, opts, resources
-        )
+        try:
+            await _warmup(lesson.id, roles, metering, deps)
+            resources = await _prepare(lesson, selected, roles, metering, deps)
+            outcome = await _execute(
+                lesson, works, selected_ids, roles, metering, deps, opts, resources
+            )
+        except ProviderQuotaExhausted as exc:
+            outcome = _Outcome("aborted", str(exc))
         deps.tracer.flush()
 
         for w in works:
@@ -238,7 +296,7 @@ async def run_lesson(
             status: ManifestStatus = "complete" if complete else "aborted"
             w.summary.status = status
             reason = None if complete else (outcome.reason or "interrupted")
-            _write_manifest(deps, w, selected_ids, commit, dirty, started, status, reason)
+            _write_manifest(deps, w, selected_ids, stamp, status, reason)
         summary.spent_usd = budget.run_spent
         summary.ledger_total_usd = budget.ledger_total_at_start + (
             budget.run_spent if deps.mode == "live" else 0.0
@@ -247,16 +305,24 @@ async def run_lesson(
         summary.reason = outcome.reason
         if summary.status == "complete" and any(w.summary.status != "complete" for w in works):
             summary.status = "aborted"
+    if outcome.config_error:
+        raise ConfigError(outcome.config_error)
     return summary
+
+
+@dataclass(frozen=True)
+class _Stamp:
+    commit: str
+    dirty: bool
+    started: dt.datetime
+    surcharge: str | None
 
 
 def _write_manifest(
     deps: Deps,
     w: _Work,
     selected_ids: list[str],
-    commit: str,
-    dirty: bool,
-    started: dt.datetime,
+    stamp: _Stamp,
     status: ManifestStatus,
     reason: str | None,
 ) -> None:
@@ -266,15 +332,16 @@ def _write_manifest(
             config=w.plan.config,
             config_hash=w.plan.key.config_hash,
             mode=deps.mode,
-            lab_commit=commit,
-            dirty=dirty,
-            started_at=started,
+            lab_commit=stamp.commit,
+            dirty=stamp.dirty,
+            started_at=stamp.started,
             finished_at=None if status == "running" else deps.clock.now(),
             status=status,
             abort_reason=reason,
             pricing_version=deps.pricing.version,
             variant_source_digest=w.plan.digest,
             sample_ids=selected_ids,
+            surcharge_window=stamp.surcharge,
         ),
     )
 
@@ -293,21 +360,26 @@ def _reselect(deps: Deps, w: _Work, selected_ids: list[str]) -> None:
     )
 
 
-async def _warmup(roles: dict[str, str], metering: Metering, deps: Deps) -> None:
+async def _warmup(lesson_id: str, roles: dict[str, str], metering: Metering, deps: Deps) -> None:
     """Unmeasured minimal calls per chat alias, so cold starts do not skew latency."""
     gateway = MeteredGateway(deps.gateway, metering, None, kind="warmup")
-    for alias in chat_aliases(roles):
-        for _ in range(deps.lab.warmup_calls):
-            req = ChatRequest(
-                role=WARMUP_ROLE,
-                alias=alias,
-                messages=(Message(role="user", content="Reply with OK."),),
-                max_tokens=1,
-            )
-            try:
-                await gateway.complete(req)
-            except (TransportExhaustedError, TransportError):
-                break
+    token = GATEWAY_SESSION.set(warmup_session(lesson_id))
+    try:
+        for alias in chat_aliases(roles):
+            for _ in range(deps.lab.warmup_calls):
+                req = ChatRequest(
+                    role=WARMUP_ROLE,
+                    alias=alias,
+                    messages=(Message(role="user", content="Reply with OK."),),
+                    max_tokens=1,
+                    extra=merge_extras(alias, deps.models, None),
+                )
+                try:
+                    await gateway.complete(req)
+                except (TransportExhaustedError, TransportError):
+                    break
+    finally:
+        GATEWAY_SESSION.reset(token)
 
 
 async def _prepare(
@@ -319,12 +391,28 @@ async def _prepare(
 ) -> Any:
     if lesson.prepare is None:
         return None
+    pctx = prepare_context(lesson, roles, metering, deps)
+    token = GATEWAY_SESSION.set(prepare_session(lesson.id, lesson.prepare_version))
+    try:
+        return await lesson.prepare(pctx, selected)
+    finally:
+        GATEWAY_SESSION.reset(token)
+
+
+def prepare_context(
+    lesson: LessonModule[Any, Any, Any], roles: dict[str, str], metering: Metering, deps: Deps
+) -> PrepareContext:
     embedder = (
         MeteredEmbedder(deps.embeddings, metering, None, roles, kind="prepare")
         if deps.embeddings is not None and "embedder" in roles
         else None
     )
-    pctx = PrepareContext(
+    reranker = (
+        MeteredReranker(deps.reranker, metering, None, roles, kind="prepare")
+        if deps.reranker is not None and "reranker" in roles
+        else None
+    )
+    return PrepareContext(
         llm=MeteredGateway(deps.gateway, metering, None, kind="prepare"),
         embedder=embedder,
         vector_store=deps.vector_store,
@@ -335,14 +423,18 @@ async def _prepare(
             )
         ),
         roles=roles,
+        clock=deps.clock,
+        files=deps.fetcher,
+        reranker=reranker,
+        postgres_url=deps.postgres_url if deps.mode == "live" else None,
     )
-    return await lesson.prepare(pctx, selected)
 
 
 @dataclass
 class _Outcome:
     status: RunStatus = "complete"
     reason: str | None = None
+    config_error: str | None = None
 
 
 async def _execute(
@@ -425,6 +517,9 @@ async def _execute(
             await one(variant_id, sample_id)
         except FatalGatewayError as exc:
             stop("aborted", f"{variant_id}/{sample_id}: {exc}")
+        except ConfigError as exc:
+            outcome.config_error = outcome.config_error or f"{variant_id}/{sample_id}: {exc}"
+            stop("aborted", outcome.config_error)
 
     await asyncio.gather(*(asyncio.create_task(guarded(v, s)) for v, s in items))
     return outcome
@@ -449,6 +544,7 @@ async def _run_item(
         trace_seed=f"{plan.key.config_hash}:{sample.id}",
         metadata={"stratum": sample.stratum},
     ) as span:
+        GATEWAY_SESSION.set(sample_session(lesson.id, plan.key.config_hash, sample.id))
         CALL_SCOPE.set(
             CallScope(
                 lesson=lesson.id,
@@ -487,7 +583,7 @@ async def _run_item(
             output = result.model_dump(mode="json")
         except BudgetExceededError:
             recorder.refused = True
-        except FatalGatewayError:
+        except (FatalGatewayError, ConfigError):
             _ledger(metering.budget, recorder, plan)
             raise
         except TransportExhaustedError as exc:

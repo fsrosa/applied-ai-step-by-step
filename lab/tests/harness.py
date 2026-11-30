@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,8 +85,9 @@ def make(
     lab: LabConfig | None = None,
     pricing: PricingTable = PRICING,
     lesson_ids: tuple[str, ...] = ("toy-lesson",),
+    start: dt.datetime | None = None,
 ) -> Harness:
-    clock = VirtualClock()
+    clock = VirtualClock(start)
     gateway = FakeGateway(UPSTREAMS, responder=responder, clock=clock)
     store = FsResultStore(tmp_path / "cache")
     ledger = ledger or MemoryLedger()

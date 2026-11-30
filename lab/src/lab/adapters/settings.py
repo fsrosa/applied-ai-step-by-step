@@ -11,16 +11,16 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lab.domain.config import LabConfig, ModelsConfig
-from lab.domain.types import Price, PricingTable
+from lab.domain.types import Price, PricingTable, SurchargeWindow
 
 LAB_DIR = Path(__file__).resolve().parents[3]
 REPO_ROOT = LAB_DIR.parent
 
 
 class Env(BaseSettings):
-    """Variable names are the infra plan's (`.env.example`). The lab never sends
-    `OPENCODE_API_KEY` / `OPENROUTER_API_KEY` anywhere; it only reports whether they are set
-    (`lab doctor`)."""
+    """Variable names are the infra plan's (`.env.example`). Model calls go through the gateway
+    only. The lab sends `OPENCODE_API_KEY` to one place, OpenCode Go's read-only allowance
+    endpoint (`/v1/usage`); `OPENROUTER_API_KEY` is never sent, only reported (`lab doctor`)."""
 
     model_config = SettingsConfigDict(
         env_file=REPO_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
@@ -78,6 +78,9 @@ def load_pricing(path: Path) -> PricingTable:
         version=str(data["version"]),
         source=str(data.get("source", "")),
         models={name: Price.model_validate(p) for name, p in data["models"].items()},
+        surcharge_windows=[
+            SurchargeWindow.model_validate(w) for w in data.get("surcharge_windows", [])
+        ],
     )
 
 

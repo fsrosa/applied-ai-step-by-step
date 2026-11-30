@@ -10,7 +10,7 @@ from typing import Any
 
 from lab.adapters.fake_gateway import FakeReranker, HashEmbedder
 from lab.adapters.langfuse_tracer import NoopTracer
-from lab.domain.config import LabConfig, ModelsConfig
+from lab.domain.config import ConfigError, LabConfig, ModelsConfig
 from lab.domain.hashing import config_hash
 from lab.domain.types import Mode, PricingTable, RunConfig, RunKey
 from lab.lesson_api import LessonModule, Variant, source_digest
@@ -21,6 +21,7 @@ from lab.ports import (
     EmbeddingBackend,
     GitInfo,
     KeywordIndex,
+    QuotaProbe,
     RerankBackend,
     ResultStore,
     SpendLedger,
@@ -31,9 +32,7 @@ from lab.ports import (
 
 MEASUREMENT_VERSION = "1"
 
-
-class ConfigError(RuntimeError):
-    pass
+__all__ = ["ConfigError", "Deps", "VariantPlan", "lesson_roles", "plan_variants"]
 
 
 def _memory_store(name: str, dim: int) -> VectorStore:
@@ -71,6 +70,10 @@ class Deps:
     resolve_upstreams: Callable[[set[str]], Awaitable[dict[str, str]]] | None = None
     langfuse_public_url: str | None = None
     langfuse_project_id: str | None = None
+    # live mode: the provider allowance (OpenCode Go `/v1/usage`), checked before a run starts
+    quota: QuotaProbe | None = None
+    # live mode: the lab Postgres (`PGVECTOR_URL`); None in fake and replay
+    postgres_url: str | None = None
 
     @staticmethod
     def fakes(upstreams: dict[str, str]) -> tuple[HashEmbedder, FakeReranker]:
@@ -131,6 +134,7 @@ def plan_variants(
             concurrency=concurrency or deps.lab.concurrency,
             prepare_version=lesson.prepare_version,
             measurement_version=MEASUREMENT_VERSION,
+            alias_extras=deps.models.alias_extras(set(roles.values())),
         )
         h = config_hash(config)
         plans.append(
