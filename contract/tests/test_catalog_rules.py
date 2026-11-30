@@ -1,0 +1,82 @@
+"""Catalog rule C1 and the shipped v1 catalog."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from conftest import REPO_DIR
+from pydantic import ValidationError
+
+from lesson_contract import Catalog, ContractViolation
+from lesson_contract import issues as codes
+from lesson_contract.rules import canonical_json
+
+
+def catalog_data() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "tracks": [
+            {
+                "id": "foundations",
+                "title": "Foundations",
+                "summary": None,
+                "lessons": [
+                    {"id": "structured-outputs", "title": "Structured outputs", "status": "ready"},
+                    {"id": "evals", "title": "Evals in CI", "status": "coming_soon"},
+                ],
+            },
+            {
+                "id": "retrieval",
+                "title": "Retrieval",
+                "summary": "Context.",
+                "lessons": [
+                    {"id": "rag-hybrid", "title": "Hybrid RAG", "status": "coming_soon"},
+                ],
+            },
+        ],
+    }
+
+
+def catalog_violations(data: dict[str, Any]) -> list[tuple[str, str]]:
+    try:
+        Catalog.model_validate(data)
+    except ValidationError as err:
+        cause = err.errors()[0]["ctx"]["error"]
+        assert isinstance(cause, ContractViolation)
+        return [(i.code, i.path) for i in cause.issues]
+    return []
+
+
+def test_a_catalog_with_unique_tracks_and_lessons_is_accepted() -> None:
+    assert catalog_violations(catalog_data()) == []
+
+
+def test_two_tracks_cannot_share_an_id() -> None:
+    data = catalog_data()
+    data["tracks"][1]["id"] = "foundations"
+    assert catalog_violations(data) == [(codes.DUPLICATE_CATALOG_ID, "tracks[1].id")]
+
+
+def test_a_lesson_is_listed_only_once_across_all_tracks() -> None:
+    data = catalog_data()
+    data["tracks"][1]["lessons"][0]["id"] = "evals"
+    assert catalog_violations(data) == [(codes.DUPLICATE_CATALOG_ID, "tracks[1].lessons[0].id")]
+
+
+def test_a_track_needs_at_least_one_lesson() -> None:
+    data = catalog_data()
+    data["tracks"][1]["lessons"] = []
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(data)
+
+
+def test_the_v1_catalog_lists_nine_upcoming_lessons_in_four_tracks() -> None:
+    text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
+    catalog = Catalog.model_validate_json(text)
+    entries = [entry for track in catalog.tracks for entry in track.lessons]
+
+    assert [t.id for t in catalog.tracks] == ["foundations", "retrieval", "agents", "production"]
+    assert len(entries) == 9
+    assert {entry.status for entry in entries} == {"coming_soon"}
+    assert canonical_json(catalog) == text

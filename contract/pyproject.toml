@@ -1,0 +1,38 @@
+[project]
+name = "lesson-contract"
+version = "1.0.0"
+description = "Lesson contract shared by lab/ and site/: Pydantic models, validation rules, JSON Schema and TypeScript generation."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.9,<3"]
+
+[project.scripts]
+lesson-contract = "lesson_contract.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "jsonschema>=4.23", "ruff>=0.8", "mypy>=1.13"]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true
