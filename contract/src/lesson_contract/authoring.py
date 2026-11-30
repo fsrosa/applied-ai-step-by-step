@@ -21,6 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from lesson_contract.formatting import format_value as format_value
 from lesson_contract.models import (
     Badge,
     BadgeTone,
