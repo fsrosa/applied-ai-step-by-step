@@ -19,6 +19,7 @@ const pages = [
 const only = process.env.ONLY?.split(",");
 const viewports = [
   ["desktop", { width: 1440, height: 900 }, false],
+  ["tablet", { width: 1024, height: 768 }, false],
   ["mobile", { width: 390, height: 844 }, true],
 ];
 

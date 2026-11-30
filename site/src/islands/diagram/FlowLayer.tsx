@@ -1,5 +1,5 @@
 import { estimateTextWidth } from "../../domain/label-fit";
-import type { OrderMarker, TokenFrame } from "../../domain/flow-schedule";
+import { type OrderMarker, type TokenFrame, tokenLabelOpacity } from "../../domain/flow-schedule";
 
 function TokenShape({ t }: { t: TokenFrame }) {
   if (t.kind === "response")
@@ -34,7 +34,7 @@ function Token({ t }: { t: TokenFrame }) {
       <g transform={`translate(${t.point.x} ${t.point.y})`}>
         <TokenShape t={t} />
         {label && (
-          <g className="dg-token__label" transform="translate(0 -12)">
+          <g className="dg-token__label" transform="translate(0 -12)" opacity={tokenLabelOpacity(t.progress)}>
             <rect x={-lw / 2} y={-8} width={lw} height={15} rx={3} />
             <text textAnchor="middle" y={3}>
               {label}

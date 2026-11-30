@@ -167,7 +167,7 @@ export function DiagramStage({ lesson, state, dispatch, reducedMotion, onHelp }:
         className="stage__scroll"
         // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex
         tabIndex={0}
-        style={{ ["--stage-min-w" as string]: `${Math.round(geo.width * 0.6)}px` }}
+        style={{ ["--stage-min-w" as string]: `${Math.round(geo.width * 0.54)}px` }}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >

@@ -93,6 +93,14 @@ export function easeToken(p: number): number {
   return p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2;
 }
 
+/** Share of a hop at each end over which a token's label fades in or out. */
+const LABEL_FADE = 0.3;
+
+/** Label opacity for a travelling token: hidden at the components, full mid-hop. */
+export function tokenLabelOpacity(progress: number): number {
+  return Math.max(0, Math.min(1, progress / LABEL_FADE, (1 - progress) / LABEL_FADE));
+}
+
 export function cycleTime(schedule: FlowSchedule, tMs: number): number {
   if (schedule.cycleMs <= 0) return 0;
   return ((tMs % schedule.cycleMs) + schedule.cycleMs) % schedule.cycleMs;

@@ -8,6 +8,7 @@ import {
   sampleFlows,
   scheduleFlows,
   sequenceItems,
+  tokenLabelOpacity,
 } from "./flow-schedule";
 import { TIMING } from "./timing";
 
@@ -136,6 +137,14 @@ describe("flow schedule", () => {
     expect(easeToken(0)).toBe(0);
     expect(easeToken(1)).toBe(1);
     expect(easeToken(0.25) + easeToken(0.75)).toBeCloseTo(1);
+  });
+
+  it("a token's label fades near both ends of a hop so it never covers a component's name", () => {
+    expect(tokenLabelOpacity(0)).toBe(0);
+    expect(tokenLabelOpacity(0.5)).toBe(1);
+    expect(tokenLabelOpacity(1)).toBe(0);
+    expect(tokenLabelOpacity(0.9)).toBeGreaterThan(0);
+    expect(tokenLabelOpacity(0.9)).toBeLessThan(1);
   });
 });
 
