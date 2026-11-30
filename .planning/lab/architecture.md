@@ -1,0 +1,185 @@
+# Architecture: Lab Framework
+
+The lab measures lessons and exports them as contract-valid JSON. It depends on the contract package and on self-hosted services (LiteLLM gateway, Langfuse, Postgres + pgvector) only through interfaces. The site never touches the lab; it reads `lessons/*.json`.
+
+## Component view
+
+```mermaid
+flowchart LR
+    subgraph entry["Entrypoints"]
+        cli["lab CLI<br/>list, doctor, datasets, estimate,<br/>run, report, export, publish, cache"]
+    end
+
+    subgraph lessons["Lesson modules (extension points)"]
+        lm["LessonModule<br/>dataset, variants, score,<br/>metrics, claims, build_lesson"]
+    end
+
+    subgraph orch["Orchestration"]
+        runner["Runner<br/>sampling, interleaving,<br/>concurrency, budget guard"]
+        ctx["RunContext +<br/>metered gateway"]
+        export["Exporter"]
+        publish["Publisher"]
+        estimate["Estimator"]
+        doctor["Doctor"]
+    end
+
+    subgraph domain["Pure derivers"]
+        stats["stats, cost,<br/>retrieval metrics"]
+        agg["aggregation"]
+        verify["verification<br/>(measured numbers,<br/>claims, staleness)"]
+        prov["provenance"]
+        budget["budget, sampling,<br/>hashing, scheduling"]
+    end
+
+    subgraph adapters["Adapters"]
+        gw["Chat gateway<br/>live | replay | fake"]
+        lc["LangChain chat model<br/>over the gateway"]
+        emb["Embedder / Reranker<br/>gateway | direct TEI | fake"]
+        stores["Vector store (pgvector | memory)<br/>Keyword index (BM25)"]
+        tracer["Tracer<br/>Langfuse | no-op"]
+        ds["Dataset fetcher<br/>(Hugging Face, HTTP)"]
+        cache["Result store<br/>(lab/.cache)"]
+        cio["Contract I/O<br/>(lessons/, catalog)"]
+    end
+
+    subgraph ext["External"]
+        litellm["LiteLLM gateway"]
+        langfuse["Langfuse"]
+        pg["Postgres + pgvector"]
+        hf["Hugging Face Hub"]
+        contract["lesson_contract"]
+        files["lessons/*.json"]
+    end
+
+    cli --> runner & export & publish & estimate & doctor
+    runner --> lm
+    lm -->|variants use| ctx
+    ctx --> gw & emb & tracer
+    lc --> ctx
+    runner --> budget & cache & ds
+    export --> agg & verify & prov & cache & lm & cio
+    publish --> cio
+    agg --> stats
+    gw --> litellm
+    emb --> litellm
+    stores --> pg
+    tracer --> langfuse
+    ds --> hf
+    cio --> contract & files
+    lm -->|build_lesson uses| contract
+```
+
+Rules of the picture:
+- Lesson modules provide the only lesson-specific code. Variants reach the outside world only through the run context; scoring and lesson building are pure.
+- Every model call (direct, LangChain, LangGraph, Ragas judge) goes through the one metered gateway, which times it, records tokens, attributes cost to a role, emits a trace observation and can be recorded or replayed.
+- The exporter reads only the result store. It never calls a model.
+
+## Run flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Author
+    participant CLI as lab run
+    participant R as Runner
+    participant D as Datasets
+    participant S as Result store
+    participant B as Budget guard
+    participant V as Variant (lesson)
+    participant G as Metered gateway
+    participant L as LiteLLM
+    participant T as Langfuse
+
+    A->>CLI: run lesson --sample 200
+    CLI->>R: lesson module + options
+    R->>D: load pinned dataset (verify checksums)
+    R->>R: select sample (seeded prefix), config hash per variant
+    R->>S: which samples are already cached?
+    R->>B: estimate remaining cost
+    alt estimate over limit
+        B-->>CLI: abort before any call
+    end
+    R->>G: warmup calls (unmeasured)
+    loop interleaved (variant, sample), bounded concurrency
+        R->>T: open trace (lesson, variant, run, sample)
+        R->>V: run(sample, context)
+        V->>G: chat / embed / rerank
+        G->>L: streaming request
+        L-->>G: chunks + usage
+        G->>T: generation (usage, cost, TTFT)
+        G-->>V: result (timed)
+        V-->>R: output
+        R->>R: score(sample, output) (pure)
+        R->>S: append sample record
+        R->>B: projected and actual spend
+        alt over limit
+            B-->>R: stop new work, mark run aborted
+        end
+    end
+    R->>S: write manifest (complete)
+    R->>T: flush
+    CLI-->>A: summary per variant
+```
+
+## Export flow
+
+```mermaid
+flowchart TD
+    start(["lab export lesson"]) --> hashes["Compute current config hash per variant"]
+    hashes --> load["Load runs from cache"]
+    load --> health{"Complete, healthy,<br/>fresh, same commit?"}
+    health -- no --> fail(["Fail with issues"])
+    health -- yes --> agg["Aggregate metrics per variant<br/>(percentiles, rates, cost per 1k)"]
+    agg --> prov["Build provenance<br/>(placeholder only if any run not live)"]
+    prov --> results["Lesson results"]
+    results --> claims{"Narrative claims hold?"}
+    claims -- no --> fail
+    claims -- yes --> build["build_lesson(results)<br/>(contract validates on construction)"]
+    build --> verify{"Step numbers equal measurements?<br/>Provenance unchanged?"}
+    verify -- no --> fail
+    verify -- yes --> write["Write canonical lessons/id.json"]
+    write --> check{"Contract check passes?"}
+    check -- no --> fail
+    check -- yes --> done(["Exported"])
+```
+
+## Run lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> planned: run requested
+    planned --> refused: estimate over limit
+    planned --> running: estimate within limit
+    running --> aborted: budget hard stop or projection over limit
+    running --> aborted: transport error rate over threshold
+    running --> complete: all selected samples recorded
+    aborted --> running: resumed (cached samples skipped)
+    complete --> running: sample size increased (new samples only)
+    complete --> stale: variant version, params, models or dataset changed
+    stale --> running: re-run under the new configuration
+    complete --> exported: lab export
+    exported --> published: lab publish (real data only)
+    refused --> [*]
+```
+
+## Data at rest
+
+| Location | Committed | Content |
+|---|---|---|
+| `lab/config/models.toml` | yes | Model roles, gateway aliases, capabilities, rate limits. |
+| `lab/config/pricing.toml` | yes | Versioned prices per upstream model, with sources. |
+| `lab/config/lab.toml` | yes | Concurrency, timeouts, retries, budget limits, thresholds, provider choices. |
+| `lab/datasets.lock.toml` | yes | Dataset revisions and file checksums. |
+| `lab/.cache/datasets/` | no | Downloaded public datasets plus license metadata. |
+| `lab/.cache/runs/` | no | Run manifests and per-sample records: the measurement of record. |
+| `lab/.cache/artifacts/` | no | Prepared resources (e.g. embedded tool catalogs). |
+| `lab/tests/fixtures/` | yes | Recorded model responses, tiny attributed dataset subsets, recorded results. |
+| `lessons/<id>.json`, `lessons/catalog.json` | yes | Exported lessons and the catalog; validated by the contract. |
+
+## Infra coupling
+
+- Model access: OpenAI-compatible LiteLLM endpoint; the lab uses roles mapped to gateway aliases and resolves upstream model names from the gateway at run time.
+- Embeddings and rerank: both behind the gateway by default (embeddings from the upstream provider, rerank from a CPU reranker container), with a direct reranker path as fallback. Selected by configuration; lesson code is unchanged.
+- Tracing: the lab opens one Langfuse trace per sample (it knows lesson, variant and sample) and passes the trace context to the gateway, whose own Langfuse logging records each model call inside that trace. Exactly one side records model calls, so there are no duplicates.
+- Fallbacks and caching on the gateway are never allowed to touch measured calls: the lab checks every call's serving model and cache status.
+- Postgres + pgvector on port 5433 for retrieval lessons; tests that need it are skipped when it is not reachable.
