@@ -1,0 +1,33 @@
+name: lab
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lab/**"
+      - "contract/**"
+      - "lessons/**"
+      - ".github/workflows/lab.yml"
+  pull_request:
+    paths:
+      - "lab/**"
+      - "contract/**"
+      - "lessons/**"
+      - ".github/workflows/lab.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --project lab --all-extras --locked
+      # Offline: sockets are disabled in pytest; `pg` and `live` tests are deselected.
+      - name: Lint, types, tests
+        run: make lab-check
