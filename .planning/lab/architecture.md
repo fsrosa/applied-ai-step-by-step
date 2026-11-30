@@ -39,6 +39,7 @@ flowchart LR
         tracer["Tracer<br/>Langfuse | no-op"]
         ds["Dataset fetcher<br/>(Hugging Face, HTTP)"]
         cache["Result store<br/>(lab/.cache)"]
+        ledger["Spend ledger<br/>(lab/spend.jsonl, committed)"]
         cio["Contract I/O<br/>(lessons/, catalog)"]
     end
 
@@ -54,7 +55,8 @@ flowchart LR
     cli --> runner & export & publish & estimate & doctor
     runner --> lm
     lm -->|variants use| ctx
-    ctx --> gw & emb & tracer
+    ctx --> gw & emb & tracer & ledger
+    runner -->|ledger total| ledger
     lc --> ctx
     runner --> budget & cache & ds
     export --> agg & verify & prov & cache & lm & cio
@@ -95,8 +97,8 @@ sequenceDiagram
     R->>D: load pinned dataset (verify checksums)
     R->>R: select sample (seeded prefix), config hash per variant
     R->>S: which samples are already cached?
-    R->>B: estimate remaining cost
-    alt estimate over limit
+    R->>B: estimate remaining cost vs per-run cap and ledger total
+    alt estimate over either cap
         B-->>CLI: abort before any call
     end
     R->>G: warmup calls (unmeasured)
@@ -106,7 +108,8 @@ sequenceDiagram
         V->>G: chat / embed / rerank
         G->>L: streaming request
         L-->>G: chunks + usage
-        G->>T: generation (usage, cost, TTFT)
+        L--)T: generation (usage, cost) nested under the sample trace via traceparent
+        G->>G: price the call, append it to the spend ledger
         G-->>V: result (timed)
         V-->>R: output
         R->>R: score(sample, output) (pure)
@@ -170,6 +173,7 @@ stateDiagram-v2
 | `lab/config/pricing.toml` | yes | Versioned prices per upstream model, with sources. |
 | `lab/config/lab.toml` | yes | Concurrency, timeouts, retries, budget limits, thresholds, provider choices. |
 | `lab/datasets.lock.toml` | yes | Dataset revisions and file checksums. |
+| `lab/spend.jsonl` | yes | Append-only spend ledger; the US$ 5 total cap is enforced against it. Never pruned; excluded from the dirty-tree check. |
 | `lab/.cache/datasets/` | no | Downloaded public datasets plus license metadata. |
 | `lab/.cache/runs/` | no | Run manifests and per-sample records: the measurement of record. |
 | `lab/.cache/artifacts/` | no | Prepared resources (e.g. embedded tool catalogs). |
@@ -178,8 +182,8 @@ stateDiagram-v2
 
 ## Infra coupling
 
-- Model access: OpenAI-compatible LiteLLM endpoint; the lab uses roles mapped to gateway aliases and resolves upstream model names from the gateway at run time.
-- Embeddings and rerank: both behind the gateway by default (embeddings from the upstream provider, rerank from a CPU reranker container), with a direct reranker path as fallback. Selected by configuration; lesson code is unchanged.
+- Model access: OpenAI-compatible LiteLLM endpoint; the lab uses roles mapped to gateway aliases and resolves upstream model names from the gateway at run time. The gateway does no retries of its own, so the lab's retry accounting is the only one and latency stays honest.
+- Embeddings and rerank: both behind the gateway by default (embeddings from the upstream provider, 1024-dimension vectors; rerank from a CPU reranker container), with a direct reranker path as fallback. Selected by configuration; lesson code is unchanged.
 - Tracing: the lab opens one Langfuse trace per sample (it knows lesson, variant and sample) and passes the trace context to the gateway, whose own Langfuse logging records each model call inside that trace. Exactly one side records model calls, so there are no duplicates.
-- Fallbacks and caching on the gateway are never allowed to touch measured calls: the lab checks every call's serving model and cache status.
+- Fallbacks and caching on the gateway are never allowed to touch measured calls: the lab checks every call's serving model and cache status. The only exception is a lesson 8 variant that declares the gateway feature it demonstrates; there the fallback or cache hit is the measurement.
 - Postgres + pgvector on port 5433 for retrieval lessons; tests that need it are skipped when it is not reachable.

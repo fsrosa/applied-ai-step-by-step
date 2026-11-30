@@ -7,9 +7,9 @@ Key values used below (from the fixture):
 | Step | Parse failures | Correct calls | Latency p50 | Tokens / request | Cost / 1k | LLM calls |
 |---|---|---|---|---|---|---|
 | 1 Prompt & pray | 12.0% | 61% | 1.2 s | 610 tokens | $0.31 | 1.00 calls |
-| 2 JSON mode | 1.5% | 68% | 1.1 s | 640 tokens | $0.32 | 1.00 calls |
+| 2 JSON mode | 1.5% | 68% | 1.2 s | 640 tokens | $0.32 | 1.00 calls |
 | 5 Tool calling | 0.0% | 89% | 2.2 s | 1,450 tokens | $0.71 | 2.10 calls |
-| 6 Tool sprawl | 0.0% | 78% | 2.6 s | 4,900 tokens | $2.12 | 2.40 calls |
+| 6 Tool sprawl | 0.0% | 78% | 2.7 s | 4,900 tokens | $2.12 | 2.40 calls |
 | 7 Shortlist | 0.0% | 88% | 2.3 s | 1,620 tokens | $0.79 | 2.10 calls |
 
 ## Scenario 1: A visitor lands on the home page with no ready lessons
@@ -89,7 +89,7 @@ Key values used below (from the fixture):
 - [ ] Every chip's tooltip shows its description and the step's measurement ("variant json_mode, n = 200"); it opens on keyboard focus as well as hover.
 - [ ] Improved and regressed are distinguishable without colour (▲/▼ glyph plus sign plus screen-reader text such as "down 10.5 percentage points, improved").
 - [ ] Formatting matches the contract: 1180 ms → "1.2 s", 0.31 usd → "$0.31", 1450 → "1,450 tokens".
-- [ ] Every value matches the contract's shared formatting vectors byte for byte. In the fixture that means step 2 latency 1150 ms shows "1.1 s" (delta "▼ −30 ms", improved) and step 6 latency 2650 ms shows "2.6 s" (exact-float rounding, see spec §8 CR2d).
+- [ ] Every value matches the contract's shared formatting vectors byte for byte. In the fixture that means step 2 latency 1150 ms shows "1.2 s" (delta "▼ −30 ms", improved, even though both steps read 1.2 s) and step 6 latency 2650 ms shows "2.7 s" (decimal-representation half-up rounding, `.planning/decisions.md`).
 
 ## Scenario 7: Step text, code and optional blocks
 
@@ -164,7 +164,7 @@ Key values used below (from the fixture):
 
 **Given:** a ready lesson with `lab_commit` `3f9c2ab` and dataset BFCL v3 (Apache-2.0).
 **When:** the reader scrolls below the player.
-**Then:** a Provenance card lists the models by role, the dataset with its licence and link, the run date, the lab commit linked to the repository, and notes; a Metric definitions list explains each metric and whether higher or lower is better.
+**Then:** a Provenance card lists the models by role with their upstream ids (e.g. generator `deepseek-v4.1-flash`), the dataset with its licence, link, pinned revision and sample size, the run date, the lab commit linked to `github.com/fsrosa/applied-ai-step-by-step`, and notes; a Metric definitions list explains each metric and whether higher or lower is better.
 
 ### Acceptance Criteria
 - [ ] The lab commit link is hidden for placeholder lessons and for all-zero commits.
@@ -179,6 +179,16 @@ Key values used below (from the fixture):
 ### Acceptance Criteria
 - [ ] The first routable lesson has no "previous" card; the last has no "next" card.
 - [ ] The crumb reads "01 · Foundations / Lesson 1 of 3" using catalog positions (including coming-soon entries).
+
+## Scenario 14b: Footer, author and licence
+
+**Given:** any page in a production build.
+**When:** the reader scrolls to the footer or opens `/about`.
+**Then:** they see the author's name with GitHub and LinkedIn links, "Code and content: MIT" linking to the repository's `LICENSE`, and a link to the source repository; no analytics or third-party script is loaded.
+
+### Acceptance Criteria
+- [ ] The built HTML contains no request to an analytics, tracking or third-party script domain, and the site sets no cookies.
+- [ ] The about page names the stack and the method, including that samples are small and every metric shows its `n`.
 
 ## Scenario 15: No JavaScript
 
@@ -201,3 +211,4 @@ Key values used below (from the fixture):
 - [ ] Domain coverage ≥ 90% lines.
 - [ ] A Vercel preview deployment of the PR serves preview content; merging to `main` deploys production content.
 - [ ] A commit that only changes `lessons/` still triggers a Vercel deployment; a commit that only changes `lab/` does not.
+- [ ] A production deployment built through the Vercel CLI (run from the repo root) contains every `ready` lesson from `lessons/`; a deployment that cannot read `../lessons` fails the build instead of publishing an empty catalog.

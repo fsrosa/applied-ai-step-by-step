@@ -17,7 +17,7 @@ flowchart LR
       RR[TEI reranker CPU :8080]
     end
   end
-  OC[(OpenCode Console API)]
+  OC[("OpenCode API, opencode.ai/zen/v1")]
   LESSONS[lessons/*.json - committed]
   SITE[site - static on Vercel]
   READER((Reader))
@@ -105,7 +105,7 @@ sequenceDiagram
     GW->>C: lookup hash(request)
     C-->>GW: hit -> return cached (x-litellm-cache-key)
   end
-  GW->>OC: POST chat/completions model=gpt-6-luna
+  GW->>OC: POST chat/completions model=deepseek-v4.1-flash (no gateway retries)
   OC-->>GW: completion + usage
   GW-->>Lab: completion + cost headers
   GW--)LF: OTLP span (generation under T, llm_only scope)
@@ -133,7 +133,8 @@ flowchart LR
   E -- no --> OK[served by chat-small]
 ```
 
-- Fallback chains exist only on `chat-resilient` and `demo-broken-primary`.
+- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `muse-wonder-1.0`). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
+- A timeout variant of the demo uses the same knob with a non-routable TEST-NET address, so the 5 s timeout fires before the fallback.
 - The cache is `default_off`: only requests with `{"cache": {"use-cache": true}}` read or write it.
 - Guardrails: the lesson 8 plan adds them with `default_on: false`; infra only reserves the config mount.
 
@@ -177,7 +178,7 @@ Check order: preflight → container health → Langfuse (health, auth, ingest r
 |---|---|---|
 | `.env` (from `.env.example`) | Secrets, URLs, init identities, mode | no |
 | `infra/compose.yaml` | Images (pinned), wiring, limits, healthchecks, env mapping from namespaced `.env` names to upstream names | yes |
-| `infra/litellm/config.yaml` | Alias → model ids, prices, fallbacks, cache, callbacks | yes |
+| `infra/litellm/config.yaml` | Alias → model ids (table in `.planning/decisions.md`), prices, fallbacks, cache, callbacks | yes |
 | `infra/clickhouse/config.d/*.xml` | System-log TTL, memory caps | yes |
 | `infra/postgres-lab/init/*.sql` | Extensions (first boot only) | yes |
 | `Makefile` | `TEI_TAG` by CPU arch, compose invocation | yes |

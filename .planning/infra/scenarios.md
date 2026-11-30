@@ -25,7 +25,7 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 
 ### Acceptance Criteria
 - [ ] The chat reply is non-empty, usage tokens > 0, and the gateway reports a cost > 0.
-- [ ] The embedding returns 2 vectors of 1536 numbers that are not identical.
+- [ ] The embedding returns 2 vectors of 1024 numbers that are not identical.
 - [ ] The trace is found by its id in Langfuse, with the model alias and upstream model visible.
 - [ ] An expired or invalid key makes smoke FAIL with "OpenCode rejected OPENCODE_API_KEY", not a stack trace.
 
@@ -161,7 +161,7 @@ Actors: the **author** (runs the lab locally, later on a VPS), the **lab** (Pyth
 
 ## Scenario 14: The lab database is ready for vector search
 **Given:** Fresh infra.
-**When:** The lab connects with `PGVECTOR_URL` and creates a table with a 1536-dimension vector column and an HNSW index.
+**When:** The lab connects with `PGVECTOR_URL` and creates a table with a 1024-dimension vector column (the `embed` model's size) and an HNSW index.
 **Then:** Both succeed. The extension version is reported as 0.8.7.
 
 ### Acceptance Criteria

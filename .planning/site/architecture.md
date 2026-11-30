@@ -21,14 +21,14 @@ flowchart LR
   vercel --> reader([Reader: LinkedIn, interviewers])
 ```
 
-The site never imports lab code and never calls an LLM. Its only inputs are `lessons/*.json`, `lessons/catalog.json`, `contract/ts/*.ts` (types) and, in preview builds, `contract/fixtures/*.json`.
+The site never imports lab code and never calls an LLM. Its only inputs are `lessons/*.json`, `lessons/catalog.json`, `contract/ts/*.ts` (types) and, in preview builds, `contract/fixtures/*.example.json` (other files in `contract/fixtures/` are test vectors, used only by tests).
 
 ## 2. Build pipeline
 
 ```mermaid
 flowchart TB
-  env["Env: VERCEL_ENV, CONTENT_MODE, PUBLIC_SITE_URL,<br/>PUBLIC_ANALYTICS, PUBLIC_REPO_URL, NOINDEX"] --> mode["contentModeFrom()<br/>production | preview"]
-  src["sources.ts (adapter)<br/>glob lessons, catalog, fixtures<br/>schema_version gate"] --> content["getSiteContent() (orchestration)"]
+  env["Env: VERCEL_ENV, CONTENT_MODE, PUBLIC_SITE_URL,<br/>VERCEL_PROJECT_PRODUCTION_URL, NOINDEX"] --> mode["contentModeFrom()<br/>production | preview"]
+  src["sources.ts (adapter)<br/>glob lessons, catalog, fixtures/*.example.json<br/>schema_version gate"] --> content["getSiteContent() (orchestration)"]
   mode --> content
   content --> nav["buildNavigation() (deriver)<br/>tracks, entries, routable ids"]
   nav --> pages
@@ -62,7 +62,7 @@ flowchart TB
     sources["sources.ts (glob)"]
     hl["highlight.ts (Shiki)"]
     ogr["og/render.ts (satori/resvg)"]
-    browser["theme toggle, analytics,<br/>history, rAF, matchMedia"]
+    browser["theme toggle,<br/>history, rAF, matchMedia"]
   end
   subgraph L1[Layer 1: Pure derivers]
     d1["scene-diff · transition-plan ·<br/>flow-schedule · geometry"]
@@ -188,7 +188,7 @@ flowchart LR
   d -- no --> v{"VERCEL_ENV"}
   v -- "production or unset" --> pr[production]
   v -- "preview / development" --> pv
-  pr --> prr["ready lessons only · sitemap · indexable · analytics (opt-in)"]
+  pr --> prr["ready lessons only · sitemap · indexable · no analytics"]
   pv --> pvr["ready + coming_soon with file/fixture · Fixtures track ·<br/>kitchen sink · noindex · PREVIEW pill"]
 ```
 

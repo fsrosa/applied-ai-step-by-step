@@ -1,5 +1,5 @@
 ---
-state: draft
+state: confirmed
 complexity: complex
 ticket: N/A
 branch: main
@@ -27,13 +27,13 @@ Non-goals: lab code, DB schemas for lessons (lab-owned migrations), guardrail ru
 
 | Topic | Finding | Consequence |
 |---|---|---|
-| Langfuse version | The official `docker-compose.yml` on `main` is **Langfuse v4** (`LANGFUSE_IMAGE_TAG` default `4`; latest release `v4.88.0`, 2026-11-26). v3 is the previous major. The Python SDK v5 requires server ≥ 4.59. v4 requires ClickHouse ≥ 25.12. | Pin **v4.88.0**, not v3 (see open question Q1). Same component set as v3: web, worker, Postgres, ClickHouse, Redis, MinIO. |
+| Langfuse version | The official `docker-compose.yml` on `main` is **Langfuse v4** (`LANGFUSE_IMAGE_TAG` default `4`; latest release `v4.88.0`, 2026-11-26). v3 is the previous major. The Python SDK v5 (latest `5.2.0` on PyPI) requires server ≥ 4.59. v4 requires ClickHouse ≥ 25.12. | Pin **v4.88.0** (decided in `.planning/decisions.md`). Same component set as v3: web, worker, Postgres, ClickHouse, Redis, MinIO. The lab uses SDK v5. |
 | Langfuse AI Gateway | The v4 compose adds an optional `langfuse-ai-gateway` (beta, port 3031). | **Omitted.** LiteLLM is the gateway (charter). This saves RAM and avoids two gateways. |
 | Headless init | `LANGFUSE_INIT_ORG_ID`, `_ORG_NAME`, `_PROJECT_ID`, `_PROJECT_NAME`, `_PROJECT_PUBLIC_KEY`, `_PROJECT_SECRET_KEY`, `_PROJECT_RETENTION`, `_USER_EMAIL`, `_USER_NAME`, `_USER_PASSWORD`. Resources are created only *if they do not exist*. Values must not be double-quoted in Compose. | Lab keys in `.env` feed `LANGFUSE_INIT_PROJECT_*` directly, so there is a single source. Changing keys later has no effect without a reset (handled in Scenario 12). |
 | Langfuse SDK env | Python SDK v5 reads `LANGFUSE_BASE_URL`. LiteLLM's `langfuse_otel` reads `LANGFUSE_HOST` / `LANGFUSE_OTEL_HOST`. | `.env` keeps `LANGFUSE_HOST` and adds `LANGFUSE_BASE_URL`, both set to the same value. |
 | Public traces | `set_current_trace_as_public()` (SDK v5) or the UI "Make Public" action creates a link that works without login. Only *disabling* sharing instance-wide is Enterprise. | A public `trace_url` requires a public HTTPS Langfuse (VPS phase). Locally, `trace_url` stays `null` (contract rule L20 requires `https://`). |
-| OpenCode Zen | Rebranded "OpenCode Console". The documented chat-completions base is `https://opencode.ai/inference/openai/v1`. The legacy `https://opencode.ai/zen/v1` still answers (`/models` returns 200 with the same 110 models, and `/embeddings` returns `AuthError: Missing API key` without a key). Auth: `Authorization: Bearer $OPENCODE_API_KEY`. "Every text model also works through the other APIs, which Console translates." Free-tier models do **not** work from third-party clients. | LiteLLM uses the `openai/<model-id>` provider against `OPENCODE_BASE_URL`. Recommend switching the default to `/inference/openai/v1` (Q2). Free models are unusable. |
-| OpenCode embeddings | **Available**: `text-embedding-3-small` ($0.02/M), `text-embedding-3-large`, `bge-m3` ($0.01/M), `qwen3-embedding-8b`, `voyage-4`, `cohere-embed-v5-*`, and others, on the OpenAI Embeddings API. Not on the free tier. | `embed` alias → OpenCode, so no embedding container is needed. |
+| OpenCode Zen | Rebranded "OpenCode Console". The documented chat-completions base is `https://opencode.ai/inference/openai/v1`. `https://opencode.ai/zen/v1` still answers (`/models` returns 200 with 110 models, including every id in the alias table below). Auth: `Authorization: Bearer $OPENCODE_API_KEY`. The docs list `deepseek-v4.1-flash` and `kimi-k3.1-pro` on chat completions but `gpt-6-luna` and `muse-wonder-1.0` on the **Responses** API; "every text model also works through the other APIs, which Console translates." Free-tier models do **not** work from third-party clients. | LiteLLM uses the `openai/<model-id>` provider against `OPENCODE_BASE_URL` = `https://opencode.ai/zen/v1` (decided in `.planning/decisions.md`; switch to `/inference/openai/v1` only if calls fail). `gpt-6-luna` (judge, chat-large-backup) and `muse-wonder-1.0` (chat-small-backup) go through the chat-completions translation, so streaming usage, tools and `json_schema` on them must be proven (spike V8). Free models are unusable. |
+| OpenCode embeddings | **Available**: `bge-m3` ($0.01/M, 1024 dims, open weights), `text-embedding-3-small` ($0.02/M), `qwen3-embedding-8b`, `voyage-4`, `cohere-embed-v5-*`, and others, on the OpenAI Embeddings API. Not on the free tier. | `embed` alias → OpenCode `bge-m3` (decided), so no embedding container is needed. Vector columns are `vector(1024)`. |
 | OpenCode rerank | **Not available.** The model list types are chat / embedding / decision / image / video / realtime / transcription, with no rerank. | A CPU reranker is needed: TEI. |
 | LiteLLM | Latest stable `v1.111.1` (2026-11-29), multi-arch (`ghcr.io/berriai/litellm:v1.111.1`). For Langfuse v3/v4 the recommended callback is `langfuse_otel` with `LITELLM_OTEL_V2=true`, `LITELLM_OTEL_LANGFUSE_SPAN_SCOPE=llm_only`, `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only`. An inbound W3C `traceparent` is honoured, so gateway spans nest in the caller's trace. | The lab's Langfuse traces and the gateway's generations share one trace. The smoke test uses `traceparent` for deterministic lookup. |
 | LiteLLM fallback testing | Since proxy v1.85, `mock_testing_fallbacks` request flags are **stripped** and have no effect. The docs say: trigger a real provider error. | Fallback demo = an alias whose upstream is deliberately unreachable (configurable). See §2.3. |
@@ -52,7 +52,7 @@ Most of `infra/` is declarative config (Compose, LiteLLM YAML, SQL). The *logic*
 | Function | Input → Output | Rules |
 |---|---|---|
 | `parse_dotenv(text: str) -> dict[str, str]` | `.env` file text → mapping | `KEY=VALUE`; ignores blanks and `#` comments; strips surrounding single/double quotes; no variable expansion; last duplicate wins. |
-| `validate_env(env: Mapping[str,str], mode: Literal["local","vps"]) -> list[Issue]` | env → issues (`level: error\|warning`, `var`, `message`, `fix`) | **Errors**: required vars missing or empty (list in §3.3, "required" column); `LANGFUSE_PUBLIC_KEY` not prefixed `pk-lf-`; `LANGFUSE_SECRET_KEY` not prefixed `sk-lf-`; `LITELLM_MASTER_KEY` not prefixed `sk-`; `LANGFUSE_ENCRYPTION_KEY` not exactly 64 hex chars; `PGVECTOR_URL` user/password/port/db inconsistent with `LAB_POSTGRES_*` and port `5433`; `LANGFUSE_BASE_URL != LANGFUSE_HOST`. **Warnings**: `OPENCODE_API_KEY` empty ("LLM checks will be skipped"); `OPENCODE_BASE_URL` uses the legacy `/zen/v1`. **VPS mode only, errors**: any secret still equal to its `.env.example` local default; `LANGFUSE_PUBLIC_URL` not `https://`; `INFRA_DOMAIN` / `ACME_EMAIL` empty. |
+| `validate_env(env: Mapping[str,str], mode: Literal["local","vps"]) -> list[Issue]` | env → issues (`level: error\|warning`, `var`, `message`, `fix`) | **Errors**: required vars missing or empty (list in §3.3, "required" column); `LANGFUSE_PUBLIC_KEY` not prefixed `pk-lf-`; `LANGFUSE_SECRET_KEY` not prefixed `sk-lf-`; `LITELLM_MASTER_KEY` not prefixed `sk-`; `LANGFUSE_ENCRYPTION_KEY` not exactly 64 hex chars; `PGVECTOR_URL` user/password/port/db inconsistent with `LAB_POSTGRES_*` and port `5433`; `LANGFUSE_BASE_URL != LANGFUSE_HOST`. Lab-only variables (`LAB_*`) are validated by the lab, not here. **Warnings**: `OPENCODE_API_KEY` empty ("LLM checks will be skipped"). **VPS mode only, errors**: any secret still equal to its `.env.example` local default; `LANGFUSE_PUBLIC_URL` not `https://`; `INFRA_DOMAIN` / `ACME_EMAIL` empty. |
 | `plan_checks(env, flags) -> list[CheckSpec]` | env + CLI flags (`health_only`) → ordered check plan | Every `CheckSpec` has `id`, `needs` (prior check ids), `requires_llm: bool`. If `OPENCODE_API_KEY` is empty, each `requires_llm` check becomes `skip` with reason `OPENCODE_API_KEY not set`. `health_only` keeps only container-health and endpoint-health checks. |
 | `classify_http_failure(service, status, body) -> Diagnosis` | HTTP status/body → human message + fix | Langfuse 401 → "Langfuse rejected the keys in .env. Langfuse only creates keys on first start; run `make infra-reset` or paste the UI keys into .env." LiteLLM upstream 401 → "OpenCode rejected OPENCODE_API_KEY." LiteLLM 400 with `model` → "Alias not in infra/litellm/config.yaml." Connection refused → "service not running; see `make infra-logs SERVICE=…`." Others → status + first 200 chars of body. |
 | `make_traceparent(random16: bytes, random8: bytes) -> tuple[str, str]` | random bytes → (`traceparent` header, 32-hex trace id) | W3C format `00-<32hex>-<16hex>-01`; rejects all-zero ids. |
@@ -109,30 +109,31 @@ Compose rules:
 **`infra/litellm/config.yaml`** (model ids live here: committed, reviewable, and recorded in lesson provenance; not in `.env`):
 
 ```yaml
-# Prices: OpenCode Console pricing page, captured 2026-11-30 (USD per token).
+# Prices: https://opencode.ai/docs/zen "Pricing" + "Embedding pricing", captured 2026-11-30 (USD per token).
+# Alias -> model id table is binding: .planning/decisions.md. Keep it identical to lab/config/models.toml.
 x-opencode: &opencode
   api_base: os.environ/OPENCODE_BASE_URL
   api_key: os.environ/OPENCODE_API_KEY
 
 model_list:
-  - model_name: chat-small
+  - model_name: chat-small               # default generator. Price is a temporary 60% discount (list: 3.0e-7 / 1.2e-6)
+    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+  - model_name: chat-small-backup        # lesson-8 fallback target, second model for comparisons. 33x chat-small input price
+    litellm_params: { <<: *opencode, model: openai/muse-wonder-1.0 }
+    model_info: { input_cost_per_token: 4.0e-6, output_cost_per_token: 2.0e-5, cache_read_input_token_cost: 2.0e-7 }
+  - model_name: chat-large               # only agents, supervisor, capstone
+    litellm_params: { <<: *opencode, model: openai/kimi-k3.1-pro }
+    model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5, cache_read_input_token_cost: 2.0e-7 }
+  - model_name: chat-large-backup        # manual remap target for chat-large (no automatic router fallback, see below)
     litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
-    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7 }
-  - model_name: chat-small-backup        # different family on purpose
-    litellm_params: { <<: *opencode, model: openai/claude-haiku-5-5 }
-    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7 }
-  - model_name: chat-large
-    litellm_params: { <<: *opencode, model: openai/claude-sonnet-5-5 }
-    model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5 }
-  - model_name: chat-large-backup
-    litellm_params: { <<: *opencode, model: openai/gemini-4-hydrogen }
-    model_info: { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 }
-  - model_name: judge                    # different family from chat-large (self-preference bias)
-    litellm_params: { <<: *opencode, model: openai/gpt-6.2-sol }
-    model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5 }
-  - model_name: embed                    # 1536 dims; pgvector HNSW limit is 2000
-    litellm_params: { <<: *opencode, model: openai/text-embedding-3-small }
-    model_info: { mode: embedding, input_cost_per_token: 2.0e-8 }
+    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
+  - model_name: judge                    # different family from the generators (self-preference bias)
+    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
+    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
+  - model_name: embed                    # bge-m3, 1024 dims (pgvector HNSW limit is 2000)
+    litellm_params: { <<: *opencode, model: openai/bge-m3 }
+    model_info: { mode: embedding, input_cost_per_token: 1.0e-8 }
   - model_name: rerank
     litellm_params:
       model: huggingface/BAAI/bge-reranker-base
@@ -141,16 +142,17 @@ model_list:
     model_info: { mode: rerank, input_cost_per_token: 0 }
   # Lesson 8 only. Same model as chat-small, with a fallback chain.
   - model_name: chat-resilient
-    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
-    model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7 }
-  # Lesson 8 only. Upstream deliberately unreachable unless LITELLM_DEMO_PRIMARY_API_BASE is repaired.
+    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+  # Lesson 8 only. Same model as chat-small; upstream deliberately unreachable unless LITELLM_DEMO_PRIMARY_API_BASE is repaired.
   - model_name: demo-broken-primary
     litellm_params:
-      model: openai/gpt-6-luna
+      model: openai/deepseek-v4.1-flash
       api_base: os.environ/LITELLM_DEMO_PRIMARY_API_BASE
       api_key: os.environ/OPENCODE_API_KEY
       timeout: 5
       num_retries: 0
+    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
 
 litellm_settings:
   callbacks: ["langfuse_otel"]
@@ -166,8 +168,9 @@ litellm_settings:
     ttl: 86400
 
 router_settings:
-  num_retries: 2              # same deployment; provenance unaffected
-  timeout: 60
+  num_retries: 0              # the lab owns transport retries and excludes their time from latency (lab spec §5.5);
+                              # gateway-side retries would be invisible to it and inflate measured latency
+  timeout: 60                 # equals lab.toml timeout_s
   fallbacks:                  # ONLY on lesson-8 aliases; lesson aliases fail honestly
     - chat-resilient: [chat-small-backup]
     - demo-broken-primary: [chat-small-backup]
@@ -178,13 +181,14 @@ general_settings:
 ```
 
 Key design decisions in this config:
-- **No silent fallbacks on lesson aliases.** If `chat-small` fell back to another model, lessons 1–7 would attribute measured metrics to the wrong model. Fallbacks exist only on `chat-resilient` and `demo-broken-primary`.
-- **Fallback demo, controlled by config.** `LITELLM_DEMO_PRIMARY_API_BASE` defaults to `http://127.0.0.1:9/v1`: connection refused inside the LiteLLM container, an instant `APIConnectionError`, then the fallback to `chat-small-backup`. Setting it to `${OPENCODE_BASE_URL}` "repairs" the primary, so lesson 8 can show both states. It is deterministic, free (no wasted upstream call) and needs no extra service. Timeout and 429 demos are left to the lesson 8 plan (Q6).
+- **No silent fallbacks on lesson aliases.** If `chat-small` fell back to another model, lessons 1–7 would attribute measured metrics to the wrong model. Fallbacks exist only on `chat-resilient` and `demo-broken-primary`. `chat-large-backup` is the fallback for `chat-large` in the *manual* sense (`.planning/decisions.md`): if `kimi-k3.1-pro` is down or misbehaves, the lab remaps its `generator_large` role to `chat-large-backup` in `lab/config/models.toml`, and provenance records the model that actually served. An automatic router fallback would be blocked by the lab's per-call model check (lab E11) anyway.
+- **Fallback demo, controlled by config.** `LITELLM_DEMO_PRIMARY_API_BASE` defaults to `http://127.0.0.1:9/v1`: connection refused inside the LiteLLM container, an instant `APIConnectionError`, then the fallback to `chat-small-backup`. Setting it to `${OPENCODE_BASE_URL}` "repairs" the primary, so lesson 8 can show both states. It is deterministic, free (no wasted upstream call) and needs no extra service. A **timeout** case, if lesson 8 wants it, uses the same knob with a non-routable address (`http://192.0.2.1/v1`, RFC 5737 TEST-NET-1) so the 5 s `timeout` fires and the fallback follows; also free. No 429 stub container (decided).
+- **No gateway-side retries** (`num_retries: 0`): the lab retries transport errors itself and excludes that time from latency.
 - **Cache opt-in only** (`default_off`), so lessons 1–7 latency/cost metrics are never contaminated.
-- **Prices in `model_info`.** LiteLLM's built-in price map does not know `openai/<opencode-id>` pairs. Without these prices, cost in Langfuse would be 0 and `cost_per_1k_usd` unmeasurable. The capture date stays in the YAML comment. Discounts expire, so the lab should record the price table in `provenance.notes`.
-- **Aliases are discoverable.** The lab reads `GET /model/info` (master key) to record alias → upstream model id in lesson provenance.
+- **Prices in `model_info`.** LiteLLM's built-in price map does not know `openai/<opencode-id>` pairs. Without these prices, cost in Langfuse would be 0. The capture date stays in the YAML comment. `lab/config/pricing.toml` is the source of truth for lesson cost and must carry the same numbers (the lab's `doctor` warns on drift). The `deepseek-v4.1-flash` price is a temporary discount; when it expires, update both files in one commit.
+- **Aliases are discoverable.** The lab reads `GET /model/info` (master key) to record alias → upstream model id in lesson provenance. `/model/info` reports `litellm_params.model` with the provider prefix (`openai/deepseek-v4.1-flash`, `huggingface/BAAI/bge-reranker-base`); the lab strips the first path segment to get the upstream id.
 - **Guardrails.** Not configured here. Lesson 8's plan adds a `guardrails:` block (with `default_on: false`) and mounts `infra/litellm/guardrails/`. The infra reserves the mount path only.
-- **No LiteLLM DB.** Virtual keys, budgets and the admin UI need Postgres. Rate limits (`rpm`/`tpm` per deployment), fallbacks and cache all work without it. Deferred to Q5.
+- **No LiteLLM DB** (decided; lesson 8 adds one only if its plan proves it needs it). Virtual keys, budgets and the admin UI need Postgres. Rate limits (`rpm`/`tpm` per deployment), fallbacks and cache all work without it. Budget enforcement is the lab's job (lab spec §5.8), backed by the OpenCode Console account budget.
 
 **`infra/postgres-lab/init/001-extensions.sql`**: `CREATE EXTENSION IF NOT EXISTS vector;` and `CREATE EXTENSION IF NOT EXISTS pg_trgm;` (cheap, useful for lesson 2/3 text matching). It runs only on an empty data dir, which is documented. Lesson schemas belong to the lab.
 
@@ -196,7 +200,7 @@ Key design decisions in this config:
 
 | Target | Behaviour |
 |---|---|
-| `infra-preflight` | `uv run --no-project python infra/smoke.py --preflight`. Validates `.env` (Layer 1 `validate_env`) and checks that ports 3000/4000/5433/8080/9090 are free (unless held by our own containers). Exit 2 with an actionable list on errors. |
+| `infra-preflight` | `uv run --no-project --python 3.12 python infra/smoke.py --preflight`. Validates `.env` (Layer 1 `validate_env`) and checks that ports 3000/3030/4000/5433/8080/9090 are free (unless held by our own containers). Exit 2 with an actionable list on errors. |
 | `infra-up` | preflight → `$(COMPOSE) up -d --wait --wait-timeout 600` → prints URLs (Langfuse UI + login email, LiteLLM, Postgres DSN) and reminds you to run `make infra-smoke`. |
 | `infra-down` | `$(COMPOSE) down`. Data kept. |
 | `infra-reset` | Asks for confirmation (`CONFIRM=1` skips the prompt) → `$(COMPOSE) down -v --remove-orphans` → removes `infra/data/*` except `tei-models/`, to avoid re-downloading ~1 GB (`RESET_MODELS=1` removes it too). |
@@ -204,8 +208,8 @@ Key design decisions in this config:
 | `infra-health` | Alias of `infra-status`. |
 | `infra-logs` | `$(COMPOSE) logs -f --tail=200 $(SERVICE)`; `SERVICE` is optional. |
 | `infra-smoke` | Full smoke (§4.3). |
-| `infra-test` | `uv run --no-project --with pytest pytest infra/tests -q` (Layer 1 + 2 tests). |
-| `infra-config` | `$(COMPOSE) config -q`: validates compose interpolation (used in CI later). |
+| `infra-test` | `uv run --no-project --python 3.12 --with pytest pytest -q -o pythonpath=infra infra/tests` (Layer 1 + 2 tests; `pythonpath=infra` makes `import tools` work, and the explicit path keeps pytest away from `contract/` and `lab/` tests). |
+| `infra-config` | `$(COMPOSE) config -q`: validates compose interpolation. CI-safe (run with `.env.example` copied to `.env`). |
 | `infra-pull` | `$(COMPOSE) pull`. |
 
 **`infra/smoke.py`** is the CLI with flags `--preflight`, `--health-only`, `--json`, `--env-file PATH` (default `.env`). Its output is one line per check, `PASS|FAIL|SKIP <id> <duration> <detail>`, then a SKIP banner, e.g.:
@@ -236,6 +240,7 @@ All non-LLM services are healthy. Add the key and re-run `make infra-smoke`.
 | `infra/smoke.py` | Layer 4 CLI. |
 | `infra/tests/test_derivers.py` | Unit tests for every deriver. |
 | `infra/tests/test_runner.py` | Runner with fake probes and a fake clock. |
+| `.github/workflows/infra.yml` | CI: `make infra-test` + `make infra-config` (with `.env.example` copied to `.env`) on changes to `infra/**`, `.env.example`, the workflow. No Docker daemon, no secrets. Independent of `contract.yml`. |
 | `infra/scripts/gen-secrets.sh` | Prints fresh values for every secret (`openssl rand`) to paste into `.env`. Never writes files. |
 | `infra/README.md` | Runbook: prerequisites (Docker memory), first start, URLs + credentials location, reset semantics, alias table, lesson-8 knobs, troubleshooting (key mismatch, ports, TEI first download). |
 | *(VPS phase)* `infra/compose.vps.yaml` | Overlay: adds `caddy`, removes host ports except 80/443, sets `AUTH_DISABLE_SIGNUP=true`. |
@@ -247,7 +252,7 @@ All non-LLM services are healthy. Add the key and re-run `make infra-smoke`.
 | Path | Change |
 |---|---|
 | `Makefile` (root; already exists with `contract-*` targets) | Append the `infra-*` targets (§2 Layer 4). Follow the existing conventions: add them to `.PHONY`, give each a `## description` so `make help` lists it, and use an `INFRA_COMPOSE :=` variable like the existing `CONTRACT :=`. Do not touch the `contract-*` targets. |
-| `.env.example` | Replace with the full variable list in §3.3 (spec only; not edited in this planning step). |
+| `.env.example` | Replace with the full variable list in §3.3, which is the single combined list for the root `.env` (infra + lab sections). The site's build variables are not in the root file; they live in `site/.env.example` (site plan §3.6). |
 | `.gitignore` | No change: `infra/data/` is already ignored. Add `infra/.pytest_cache/` only if `.pytest_cache/` does not already cover it (it does). |
 | `AGENTS.md` | No change. Optionally, after implementation, add one line pointing to `make infra-up` / `infra/README.md`. |
 
@@ -259,19 +264,19 @@ Defaults are **local-dev only**. In VPS mode, `validate_env` refuses them.
 |---|---|---|---|---|
 | **Upstream LLM** |||||
 | `OPENCODE_API_KEY` | *(empty)* | no | litellm | Empty → LLM checks SKIP. |
-| `OPENCODE_BASE_URL` | `https://opencode.ai/inference/openai/v1` | yes | litellm | Legacy `https://opencode.ai/zen/v1` still works (warning). |
+| `OPENCODE_BASE_URL` | `https://opencode.ai/zen/v1` | yes | litellm | Decided (`.planning/decisions.md`). Documented alternative if calls fail: `https://opencode.ai/inference/openai/v1`. |
 | **LiteLLM gateway** |||||
 | `LITELLM_MASTER_KEY` | `sk-local-dev` | yes | litellm, lab, smoke | Must start with `sk-`. |
 | `LITELLM_BASE_URL` | `http://localhost:4000` | yes | lab, smoke | |
 | `LITELLM_CACHE_REDIS_PASSWORD` | `local-dev-cache` | yes | litellm, litellm-cache | |
 | `LITELLM_DEMO_PRIMARY_API_BASE` | `http://127.0.0.1:9/v1` | yes | litellm | Lesson 8 fallback switch. Set to the OpenCode URL to "repair". |
 | **Langfuse (client side: lab, smoke, LiteLLM)** |||||
-| `LANGFUSE_HOST` | `http://localhost:3000` | yes | lab (legacy), smoke | Must equal `LANGFUSE_BASE_URL`. |
-| `LANGFUSE_BASE_URL` | `http://localhost:3000` | yes | lab (SDK v5) | |
+| `LANGFUSE_HOST` | `http://localhost:3000` | yes | smoke, LiteLLM convention | Must equal `LANGFUSE_BASE_URL`. Inside the LiteLLM container compose overrides it with the internal URL. |
+| `LANGFUSE_BASE_URL` | `http://localhost:3000` | yes | lab (Langfuse Python SDK v5 reads this name) | |
 | `LANGFUSE_PUBLIC_KEY` | `pk-lf-local-dev-0000` | yes | lab, litellm, headless init | Also seeds `LANGFUSE_INIT_PROJECT_PUBLIC_KEY`. |
 | `LANGFUSE_SECRET_KEY` | `sk-lf-local-dev-0000` | yes | lab, litellm, headless init | Also seeds `LANGFUSE_INIT_PROJECT_SECRET_KEY`. |
 | **Langfuse (server side)** |||||
-| `LANGFUSE_PUBLIC_URL` | `http://localhost:3000` | yes | langfuse (`NEXTAUTH_URL`) | VPS: `https://langfuse.<domain>`. Builds trace links. |
+| `LANGFUSE_PUBLIC_URL` | `http://localhost:3000` | yes | langfuse (`NEXTAUTH_URL`), lab | VPS: `https://langfuse.<domain>`. The lab builds `trace_url` from it only when it is `https://`, so local runs publish `trace_url: null`. |
 | `LANGFUSE_NEXTAUTH_SECRET` | `local-dev-nextauth-secret` | yes | langfuse-web | `openssl rand -base64 32`. |
 | `LANGFUSE_SALT` | `local-dev-salt` | yes | langfuse | |
 | `LANGFUSE_ENCRYPTION_KEY` | `0000…0000` (64 hex) | yes | langfuse | `openssl rand -hex 32`. |
@@ -297,7 +302,11 @@ Defaults are **local-dev only**. In VPS mode, `validate_env` refuses them.
 | **Reranker (TEI)** |||||
 | `TEI_RERANK_MODEL` | `BAAI/bge-reranker-base` | yes | tei-rerank, litellm (doc only) | Low-RAM alternative: `cross-encoder/ms-marco-MiniLM-L-6-v2` (V4). If changed, also change `rerank` in `config.yaml`. |
 | `TEI_RERANK_URL` | `http://localhost:8080` | no | lab (direct fallback path) | |
-| `HF_TOKEN` | *(empty)* | no | tei-rerank | Only if Hub download rate-limits. |
+| `HF_TOKEN` | *(empty)* | no | tei-rerank, lab (dataset fetch) | Only if Hub download rate-limits. |
+| **Lab (owned by `.planning/lab/spec.md` §8; listed here so the file has one layout)** |||||
+| `LAB_MAX_USD` | `0.50` | no | lab | Default per-lesson cap for one `lab run` (`--max-usd` overrides). |
+| `LAB_TOTAL_MAX_USD` | `5.00` | no | lab | Hard cap across all lesson runs, enforced against the committed spend ledger `lab/spend.jsonl`. |
+| `LAB_MAX_TOKENS` | `5000000` | no | lab | Token cap per run (applies even to zero-priced models). |
 | **Infra mode / VPS (phase 2)** |||||
 | `INFRA_ENV` | `local` | yes | preflight | `local` or `vps`. |
 | `INFRA_DOMAIN` | *(empty)* | vps | caddy | e.g. `example.dev`. |
@@ -325,8 +334,8 @@ Defaults are **local-dev only**. In VPS mode, `validate_env` refuses them.
 ### 4.3 Realistic seed data (smoke fixtures in `infra/tools/fixtures.py`)
 - **Rerank**: query `"What is the capital of the United States?"` with 4 documents (Carson City/Nevada; Saipan/Northern Mariana Islands; "Washington, D.C. is the capital of the United States."; capital punishment). Expected top index = 2. Public-domain style facts taken from the LiteLLM docs example; deterministic.
 - **Chat**: system `"Reply with exactly the word: pong"`, user `"ping"`, `max_tokens: 5`, `temperature: 0`. The check asserts HTTP 200, non-empty content, `usage.total_tokens > 0` and non-zero `x-litellm-response-cost`. It does not assert the exact text, because models vary.
-- **Embedding**: input `["pgvector stores embeddings", "Langfuse stores traces"]`. Expect 2 vectors of length 1536 and cosine(v0, v1) < 0.99, i.e. not degenerate.
-- **Trace**: the chat call carries `traceparent` (from `make_traceparent`) and `metadata.tags: ["infra-smoke"]`. The check polls the Langfuse public API (Observations v2: `GET /api/public/v2/observations?traceId=<id>`; endpoint verified against the server's OpenAPI in V6) until a generation with model `chat-small` / `openai/gpt-6-luna` appears, ≤ 90 s.
+- **Embedding**: input `["pgvector stores embeddings", "Langfuse stores traces"]`. Expect 2 vectors of length 1024 (`bge-m3`) and cosine(v0, v1) < 0.99, i.e. not degenerate.
+- **Trace**: the chat call carries `traceparent` (from `make_traceparent`) and `metadata.tags: ["infra-smoke"]`. The check polls the Langfuse public API (Observations v2: `GET /api/public/v2/observations?traceId=<id>`; endpoint verified against the server's OpenAPI in V6) until a generation with model `chat-small` / `deepseek-v4.1-flash` appears, ≤ 90 s.
 - **Langfuse ingest round-trip (no key needed)**: smoke sends one OTLP/HTTP JSON span (or ingestion API event, per V6) with a fresh trace id, then polls the same read endpoint. This proves web → Redis → worker → ClickHouse/MinIO without the LLM.
 - **Lab Postgres**: `compose_exec lab-postgres psql -tAc "select extversion from pg_extension where extname='vector'"` returns `0.8.7`. A TCP connect to `localhost:5433` succeeds (the lab's path).
 - **Cache (key needed)**: the same chat request twice with `"cache": {"use-cache": true}` → `cache_hit_observed`. A third request without opt-in carries no cache key.
@@ -362,27 +371,29 @@ Full smoke check list, in order: `preflight.env`, `docker.services_healthy`, `la
 ## 6. VPS Phase (later; not blocking phase 1)
 
 - **Topology**: `compose.yaml` + `compose.vps.yaml` overlay. Caddy `2.11.9-alpine` is the only service publishing ports (80/443). The overlay removes every other host port.
-- **Public**: `https://langfuse.<INFRA_DOMAIN>` → `langfuse-web:3000`. `LANGFUSE_PUBLIC_URL` is set to it, so `get_trace_url()` returns https links (contract L20). Signup is disabled; only the init admin logs in; public traces are viewable logged-out. Media host: expose `https://media.<domain>` → `langfuse-minio:9000` only if lessons upload media (Q7); otherwise media upload stays off.
+- **Public**: `https://langfuse.<INFRA_DOMAIN>` → `langfuse-web:3000`. `LANGFUSE_PUBLIC_URL` is set to it, so `get_trace_url()` returns https links (contract L20). Signup is disabled; only the init admin logs in; public traces are viewable logged-out. No media host: lessons never upload media to traces (decided).
 - **Private**: LiteLLM, lab Postgres, TEI and the Langfuse internals are never public. Lab access from the laptop goes through **Tailscale** (preferred) or `ssh -L 4000:… -L 5433:…`. LiteLLM's master key is the second line of defence.
 - **trace_url workflow**: the lab runs a lesson against the VPS Langfuse, calls `set_current_trace_as_public()` per step variant, and writes `get_trace_url()` into `steps[].trace_url`. Local-run traces never get a `trace_url`. Migrating local traces to the VPS is out of scope: re-run the lesson.
 - **Backups** (published links depend on them): nightly `pg_dump` of both Postgres DBs; ClickHouse `BACKUP DATABASE default TO Disk/S3` (or `clickhouse-backup`); MinIO bucket mirror; everything pushed with **restic** to `BACKUP_REMOTE` (e.g. B2 / Hetzner Storage Box). Retention 7 daily + 4 weekly. A restore drill on a scratch VM is part of the VPS acceptance (Scenario 15).
 - **Hardening**: firewall (ufw) allows 22/80/443 only; unattended upgrades; regenerate every secret with `gen-secrets.sh` (preflight in `INFRA_ENV=vps` refuses the defaults); Langfuse retention off for the published project.
 
-## 7. Open Questions (to resolve in `/grill-me-wap` before `state: confirmed`)
+## 7. Resolved Questions (`.planning/decisions.md`, 2026-11-30)
 
-1. **Langfuse v4 instead of v3?** The brief says v3, but v4 is the current major and what the official compose ships. The current SDK (v5) needs a ≥ 4.59 server. *Proposed: v4.88.0.*
-2. **OpenCode base URL**: switch the default to `https://opencode.ai/inference/openai/v1` (documented) or keep `https://opencode.ai/zen/v1` (legacy, works today)? *Proposed: switch; preflight warns on legacy.*
-3. **Model picks per alias** (all paid; free models are blocked from third-party clients): `chat-small=gpt-6-luna`, `chat-small-backup=claude-haiku-5-5`, `chat-large=claude-sonnet-5-5`, `chat-large-backup=gemini-4-hydrogen`, `judge=gpt-6.2-sol`, `embed=text-embedding-3-small`. OK, or do you have preferences or budget caps? Note: non-OpenAI models are reached through OpenCode's chat-completions translation; structured outputs/tool calling across that translation must be checked in lesson 1.
-4. **Lesson 2 BM25**: `pgvector/pgvector` has no true BM25. Options: Postgres FTS (`ts_rank`, not BM25), BM25 computed in the lab (`rank_bm25`), or switch `lab-postgres` to a ParadeDB image (`pg_search` BM25 + pgvector). This affects the image choice now. *Proposed: keep pgvector and compute BM25 in the lab for v1; revisit in the lesson 2 plan.*
-5. **LiteLLM database** (virtual keys, budgets, spend logs, admin UI) for lesson 8? It would add a `litellm` DB (on `lab-postgres` or a new instance, +~100 MB). *Proposed: no DB in phase 1; decide in the lesson 8 plan.*
-6. **Fallback demo realism**: is connection-refused enough, or should lesson 8 also show 429/timeout fallbacks via a tiny "chaos" upstream stub container (~20 MB)? *Proposed: defer to the lesson 8 plan; infra stays stub-free.*
-7. **Langfuse media uploads** (images/PDFs in traces, e.g. the lesson 3 OCR)? If yes, the VPS needs a public media host. *Proposed: no media uploads; OCR inputs are referenced by dataset URL.*
-8. **Where does the lab run once the VPS exists**: laptop over Tailscale/SSH, or on the VPS itself? This affects whether TEI/LiteLLM latency in metrics includes a WAN hop. *Proposed: on the VPS for published runs, so latencies are reproducible; laptop for development.*
-9. **Reranker model**: `BAAI/bge-reranker-base` (~1.1 GB RAM, multilingual, well known) vs `cross-encoder/ms-marco-MiniLM-L-6-v2` (~250 MB, English only, faster). *Proposed: bge-reranker-base.*
+1. **Langfuse v4** (v4.88.0), not v3.
+2. **OpenCode base URL** stays `https://opencode.ai/zen/v1`; no preflight warning. `/inference/openai/v1` is the fallback only if calls fail.
+3. **Models per alias** (binding table): `chat-small=deepseek-v4.1-flash`, `chat-small-backup=muse-wonder-1.0`, `chat-large=kimi-k3.1-pro`, `chat-large-backup=gpt-6-luna`, `judge=gpt-6-luna`, `embed=bge-m3` (1024 dims), `rerank=BAAI/bge-reranker-base` on TEI CPU; `chat-resilient` and `demo-broken-primary` sit on top of `chat-small`. All ids verified on `GET https://opencode.ai/zen/v1/models` (2026-11-30).
+4. **BM25** is computed in the lab (in-process); `lab-postgres` stays plain pgvector.
+5. **No LiteLLM database** unless the lesson 8 plan proves it needs one.
+6. **Fallback demo**: connection-refused primary, plus the free TEST-NET timeout variant of the same knob if lesson 8 wants it. No stub container.
+7. **No media uploads** in traces.
+8. **The lab runs on the laptop** against local Docker infra, so published lessons have `trace_url: null` until a public VPS Langfuse exists. The VPS phase stays planned but is not on the launch path.
+9. **Reranker**: `BAAI/bge-reranker-base`.
+
+User action outside the repo: raise Docker Desktop memory to ≥ 10 GiB before the first full `make infra-up`.
 
 ## 8. Decision Log
 
-- **Embeddings → OpenCode via the LiteLLM `embed` alias** (`text-embedding-3-small`, 1536 d). Verified available. Cost is trivial (~$0.10 for a 5M-token corpus), there is zero extra RAM, and all calls go through one gateway, so all costs land in Langfuse. Rejected: a TEI embedding container (+300 MB–2 GB RAM for no gain while OpenCode serves embeddings); fastembed in the lab (bypasses the gateway, so no traces or cost tracking). Keyless offline embeddings are *not* a goal, because the lab needs the key for chat anyway. Option kept open: `bge-m3` ($0.01/M, open weights) gives local/remote parity if ever needed.
+- **Embeddings → OpenCode via the LiteLLM `embed` alias** (`bge-m3`, 1024 d, $0.01/M tokens, open weights). Verified available. Cost is trivial, there is zero extra RAM, and all calls go through one gateway, so all costs land in Langfuse. Rejected: a TEI embedding container (+300 MB–2 GB RAM for no gain while OpenCode serves embeddings); fastembed in the lab (bypasses the gateway, so no traces or cost tracking). Keyless offline embeddings are *not* a goal, because the lab needs the key for chat anyway.
 - **Rerank → TEI CPU container, via the LiteLLM `rerank` alias.** OpenCode has no rerank models. A container keeps torch/ONNX out of the lab venv, is swappable by env, is reachable through the gateway (one entrypoint, traced) and also works without `OPENCODE_API_KEY`. Fallback if the LiteLLM↔TEI adapter misbehaves (V3): the lab calls `TEI_RERANK_URL/rerank` directly. Rejected: sentence-transformers cross-encoder in the lab (multi-GB torch install, no trace).
 - **Two Redis instances** (queue `noeviction` vs cache LRU).
 - **No fallbacks on lesson aliases** (metric honesty).

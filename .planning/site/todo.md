@@ -3,19 +3,20 @@
 Inside-out, phased. Each phase ends green (`npm run lint && npm run typecheck && npm test`) and is committed atomically by the orchestrator. Spec: `spec.md`; acceptance: `scenarios.md`.
 
 ## Preparation
-- [ ] Confirm the plan: answer open questions in `spec.md` §9, decide on contract change requests §8, run `/grill-plan-wap`, set `state: confirmed`.
-- [ ] Verify the contract artifacts exist on `main`: `contract/ts/lesson.ts`, `contract/ts/catalog.ts`, `contract/fixtures/structured-outputs-tool-calling.example.json`, `lessons/catalog.json`; note the exact exported type names from `json2ts`.
+- [x] Plan confirmed: questions resolved by `.planning/decisions.md` (`spec.md` §9), contract requests accepted (§8), grilled in `.planning/review-wave1.md`.
+- [ ] Verify the contract artifacts exist on `main`: `contract/ts/lesson.ts`, `contract/ts/catalog.ts`, `contract/fixtures/structured-outputs-tool-calling.example.json`, `contract/fixtures/format-vectors.json`, `lessons/catalog.json`; note the exact exported type names from `json2ts`.
+- [ ] Contract dependencies (owned by the contract agent; check before the dependent step): decimal-representation rounding in `format_value` + updated `format-vectors.json` (blocks 1.2 going green), `CatalogEntry.summary` in `contract/ts/catalog.ts` (blocks 4.6 summaries; render title-only until then), Markdown vectors fixture (blocks the vector part of 1.3).
 - [ ] Node 22 (`>= 22.23.4`, Astro 7 engines) and npm available; `site/.nvmrc`.
 
 ## Phase 0: Scaffold (no features)
 - [ ] `site/package.json` (exact pinned versions, `engines.node: "22.x"`), `astro.config.mjs` (static, React, `vite.server.fs.allow: [".."]`, `@contract` alias), `tsconfig.json` (strictest, `paths`, include `../contract/ts`), ESLint (typescript-eslint, astro, jsx-a11y, `no-restricted-imports` for `src/domain/**`), Prettier, Vitest (node for domain, jsdom for islands), Playwright config (preview server, 4 projects).
 - [ ] `src/styles/tokens.css`, `fonts.css`, `global.css` from `design.md`; empty `BaseLayout`; `npm run build` produces an empty home page.
-- [ ] `.gitignore` additions; `.env.example` variables.
+- [ ] `.gitignore` additions; `site/.env.example` (optional build variables, spec §3.6); `site/src/site.config.ts` (author, repo URL, licence); root `LICENSE` (MIT) if not present.
 
 ## Phase 1: Layer 1 derivers + unit tests (test first)
 - [ ] 1.1 `timing.ts`, `tokens.ts` + `tokens.test.ts` (CSS/TS parity, contrast table).
-- [ ] 1.2 `metrics.ts` (`formatNumber`, formatting, delta, classification, chip models, tween) + tests, including every vector in `contract/fixtures/format-vectors.json` (ask the contract owner if the file is not on `main` yet).
-- [ ] 1.3 `markdown.ts` + tests (fixture strings and edge cases).
+- [ ] 1.2 `metrics.ts` (decimal-string rounding primitives `decimalOf` / `shiftDecimal` / `roundHalfUp` / `formatNumber`, formatting, exact decimal delta, classification, chip models, tween) + tests, including every vector in `contract/fixtures/format-vectors.json` (decimal-representation half-up: `1150 ms → 1.2 s`, `2650 ms → 2.7 s`).
+- [ ] 1.3 `markdown.ts` + tests (every vector in the contract's Markdown vectors fixture, plus fixture strings and edge cases).
 - [ ] 1.4 `catalog-nav.ts` (`contentModeFrom`, `buildNavigation`, `prevNext`, `lessonPosition`) + tests.
 - [ ] 1.5 `geometry.ts` (incl. `layoutWarnings`) + `label-fit.ts` + tests.
 - [ ] 1.6 `scene-diff.ts` + tests.
@@ -31,9 +32,9 @@ Inside-out, phased. Each phase ends green (`npm run lint && npm run typecheck &&
 - [ ] 2.2 `src/player/usePlayer.ts`, `useStageClock.ts`, `useReducedMotion.ts`, `useInView.ts`, `useMetricTween.ts`; hook tests with fake timers / mocked rAF for pause, off-screen suspend, reduced motion.
 
 ## Phase 3: Layer 3 adapters
-- [ ] 3.1 `src/content/sources.ts` (glob lessons, catalog, fixtures; `schema_version` gate; missing fixtures dir allowed).
+- [ ] 3.1 `src/content/sources.ts` (glob lessons, catalog, and only `contract/fixtures/*.example.json`; `schema_version` gate; missing fixtures dir allowed; a test proves `format-vectors.json` is never loaded as a lesson).
 - [ ] 3.2 `src/content/highlight.ts` (Shiki CSS-variables theme from tokens).
-- [ ] 3.3 `src/lib/theme-init.ts` (inline pre-paint), `theme-toggle.ts`, `analytics.ts` (production + opt-in only).
+- [ ] 3.3 `src/lib/theme-init.ts` (inline pre-paint, default = system preference), `theme-toggle.ts`. No analytics.
 - [ ] 3.4 `src/og/render.ts` (satori + resvg, static Plex WOFF) and `og/[id].png.ts`, `og/default.png.ts`.
 
 ## Phase 4: Layer 4 UI
@@ -42,7 +43,7 @@ Inside-out, phased. Each phase ends green (`npm run lint && npm run typecheck &&
 - [ ] 4.3 `MetricHud`, `MetricChip` (tooltip button), component tests.
 - [ ] 4.4 `Stepper` (ruler with chapter segments), `GuidePanel` (`Inline`, `Callout`, `ChangesList`, `CodeBlock`, `InProduction`, `MeasurementLine`), `GoalsCard`, `MobileStepBar`, `ShortcutsDialog`, `LiveRegion`. Component tests.
 - [ ] 4.5 `LessonPlayer` island wiring + `/lessons/[id].astro` (`LessonHeader`, `PlaceholderBanner`, `ProvenanceCard`, `MetricDefinitions`, `LessonPager`, `NoscriptTranscript`, SEO).
-- [ ] 4.6 Home page (hero, static recap-scene preview, tracks grid, measurement method) and `/about` (method, author, stack, colophon incl. Lucide ISC and Plex OFL).
+- [ ] 4.6 Home page (hero, static recap-scene preview, tracks grid with `CatalogEntry.summary` when present, measurement method) and `/about` (method, author block from `site.config.ts`, stack, colophon incl. Lucide ISC and Plex OFL, MIT licence); footer with author links and licence.
 - [ ] 4.7 `/dev/kitchen-sink` (preview only) with `src/dev/kitchen-sink.ts`; `layoutWarnings` overlay in preview.
 - [ ] 4.8 `robots.txt.ts`, sitemap (production only), `site.webmanifest`, favicon, generated apple-touch-icon.
 - [ ] 4.9 Design QA on the kitchen sink: both themes × 1440 / 1024 / 390 px; fix contrast/spacing.
@@ -54,8 +55,8 @@ Inside-out, phased. Each phase ends green (`npm run lint && npm run typecheck &&
 
 ## Phase 6: CI and deployment
 - [ ] 6.1 `.github/workflows/site.yml` (check, build, e2e, lighthouse) with path filters and npm cache.
-- [ ] 6.2 `site/vercel.json`; create the Vercel project (root `site`, include files outside root, Node 22.x); set `PUBLIC_SITE_URL`, `PUBLIC_REPO_URL`, optional `PUBLIC_ANALYTICS`.
-- [ ] 6.3 Verify: PR → preview deployment with preview content and `noindex`; lessons-only commit triggers a deploy; lab-only commit is skipped.
+- [ ] 6.2 `site/vercel.json`. User runs `vercel login`; from the **repo root** the orchestrator runs `vercel link` / creates the project, sets Root Directory `site`, include files outside root, Node 22.x, framework Astro (dashboard or REST `PATCH /v9/projects/{id}`), `vercel git connect` to `fsrosa/applied-ai-step-by-step`, production branch `main`. Optionally set `PUBLIC_SITE_URL` to the `*.vercel.app` production URL (otherwise `VERCEL_PROJECT_PRODUCTION_URL` is used). Verify with `vercel project inspect`.
+- [ ] 6.3 Verify: PR → preview deployment with preview content and `noindex`; lessons-only commit triggers a deploy; lab-only commit is skipped; a CLI production deploy from the repo root includes `lessons/`.
 - [ ] 6.4 Root `README.md` "Site" section; `Makefile` `site-dev`, `site-check` targets (coordinate with the contract's Makefile).
 - [ ] 6.5 Promote `architecture.md` to `docs/architecture/site/lesson-player.md`.
 

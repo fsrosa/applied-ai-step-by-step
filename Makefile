@@ -2,6 +2,10 @@
 
 CONTRACT := uv run --project contract
 
+-include infra/infra.mk
+-include lab/lab.mk
+-include site/site.mk
+
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
