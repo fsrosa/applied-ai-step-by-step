@@ -1,0 +1,403 @@
+/* SVG diagram language (design.md §4). Shared by the island stage and the static home preview. */
+
+.dg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: var(--stage-min-w, 0);
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dg-dots {
+  fill: none;
+  stroke: var(--grid-dot);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.dg-chevron {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dg-chevron--error {
+  stroke: var(--error);
+}
+
+/* links */
+
+.dg-link__line {
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+  fill: none;
+}
+
+.dg-link--dashed .dg-link__line {
+  stroke-dasharray: 5 4;
+}
+
+.dg-link--muted .dg-link__body {
+  opacity: 0.35;
+}
+
+.dg-link--broken .dg-link__line {
+  stroke: var(--error);
+  stroke-dasharray: 5 4;
+}
+
+.dg-link__pill {
+  fill: var(--surface-sunken);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dg-link__label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--text-muted);
+}
+
+.dg-link-decor--muted {
+  opacity: 0.6;
+}
+
+.dg-break circle {
+  fill: var(--surface);
+  stroke: var(--error);
+  stroke-width: 1.5;
+}
+
+.dg-break path {
+  stroke: var(--error);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+/* groups */
+
+.dg-group__box {
+  fill: var(--accent);
+  fill-opacity: 0.04;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.dg-group__tab {
+  fill: var(--surface-sunken);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dg-group__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  fill: var(--text-muted);
+}
+
+/* nodes */
+
+.dg-node__card {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  transition:
+    stroke 360ms var(--ease-standard),
+    stroke-width 360ms var(--ease-standard),
+    fill 360ms var(--ease-standard);
+}
+
+.dg-node__halo {
+  fill: var(--halo);
+}
+
+.dg-node__tile {
+  fill: var(--surface-sunken);
+}
+
+.dg-node__icon path {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dg-node__icon .dg-node__icon-fill {
+  fill: var(--text-muted);
+  stroke: none;
+}
+
+.dg-node__label {
+  font-size: 14px;
+  font-weight: 500;
+  fill: var(--text);
+}
+
+.dg-node__sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--text-subtle);
+}
+
+.dg-node--active .dg-node__card {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.dg-node--active .dg-node__tile {
+  fill: var(--accent-tint);
+}
+
+.dg-node--active .dg-node__icon path {
+  stroke: var(--accent-text);
+}
+
+.dg-node--active .dg-node__icon .dg-node__icon-fill {
+  fill: var(--accent-text);
+}
+
+.dg-node--warning .dg-node__card {
+  stroke: var(--warning);
+  stroke-width: 1.5;
+}
+
+.dg-node--error .dg-node__card {
+  stroke: var(--error);
+  stroke-width: 1.5;
+}
+
+.dg-node--muted .dg-node__body {
+  opacity: 0.45;
+}
+
+.dg-node--muted .dg-node__card {
+  stroke-dasharray: 4 3;
+}
+
+.dg-node.is-hit .dg-node__card {
+  stroke: var(--error);
+  stroke-width: 2;
+  transition-duration: 60ms;
+}
+
+.dg-glyph circle {
+  fill: var(--surface);
+  stroke-width: 1.5;
+}
+
+.dg-glyph--warning circle {
+  stroke: var(--warning);
+}
+
+.dg-glyph--warning path {
+  fill: var(--warning);
+}
+
+.dg-glyph--error circle {
+  stroke: var(--error);
+}
+
+.dg-glyph--error path {
+  fill: none;
+  stroke: var(--error);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.dg-new text {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  fill: var(--accent-text);
+}
+
+.dg-badge rect {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dg-badge text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--text-muted);
+}
+
+.dg-badge--info rect {
+  fill: var(--accent-tint);
+  stroke: none;
+}
+
+.dg-badge--info text {
+  fill: var(--accent-text);
+}
+
+.dg-badge--good rect {
+  fill: var(--improved-tint);
+  stroke: none;
+}
+
+.dg-badge--good text {
+  fill: var(--improved);
+}
+
+.dg-badge--warning rect {
+  fill: var(--warning-tint);
+  stroke: none;
+}
+
+.dg-badge--warning text {
+  fill: var(--warning);
+}
+
+.dg-badge--bad rect {
+  fill: var(--regressed-tint);
+  stroke: none;
+}
+
+.dg-badge--bad text {
+  fill: var(--regressed);
+}
+
+/* flow tokens */
+
+.dg-token {
+  --kind: var(--accent);
+}
+
+.dg-token--response {
+  --kind: var(--response);
+}
+
+.dg-token--event {
+  --kind: var(--text-subtle);
+}
+
+.dg-token--error {
+  --kind: var(--error);
+}
+
+.dg-token__shape {
+  fill: var(--kind);
+}
+
+.dg-token--event .dg-token__shape {
+  fill: var(--surface-sunken);
+  stroke: var(--kind);
+  stroke-width: 1.5;
+}
+
+.dg-token__tail {
+  stroke: var(--kind);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-opacity: 0.35;
+}
+
+.dg-token--event .dg-token__tail {
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.8;
+}
+
+.dg-token__label rect {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dg-token__label text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--text);
+}
+
+.dg-ring {
+  fill: none;
+  stroke: var(--kind);
+  stroke-width: 1.5;
+}
+
+.dg-burst path {
+  fill: none;
+  stroke: var(--error);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+}
+
+/* reduced-motion order markers */
+
+.dg-order {
+  --kind: var(--accent);
+}
+
+.dg-order--response {
+  --kind: var(--response);
+}
+
+.dg-order--event {
+  --kind: var(--text-subtle);
+}
+
+.dg-order--error {
+  --kind: var(--error);
+}
+
+.dg-order circle {
+  fill: var(--surface);
+  stroke: var(--kind);
+  stroke-width: 1.5;
+}
+
+.dg-order text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  fill: var(--text);
+}
+
+.dg-order__dir {
+  fill: none;
+  stroke: var(--kind);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- syntax colours for Shiki's css-variables theme ---------- */
+
+:root,
+:root[data-theme="light"] {
+  --shiki-foreground: var(--text);
+  --shiki-background: var(--surface-sunken);
+  --shiki-token-constant: #0a7468;
+  --shiki-token-string: #137a3a;
+  --shiki-token-string-expression: #137a3a;
+  --shiki-token-comment: #5f6b7a;
+  --shiki-token-keyword: #1a4fbc;
+  --shiki-token-parameter: #a35a00;
+  --shiki-token-function: #7a3aa8;
+  --shiki-token-punctuation: #46525f;
+  --shiki-token-link: #1a4fbc;
+}
+
+:root[data-theme="dark"] {
+  --shiki-token-constant: #3cc4b2;
+  --shiki-token-string: #4cc383;
+  --shiki-token-string-expression: #4cc383;
+  --shiki-token-comment: #8693a3;
+  --shiki-token-keyword: #8ab2ff;
+  --shiki-token-parameter: #f2b142;
+  --shiki-token-function: #c9a4ff;
+  --shiki-token-punctuation: #a6b1bf;
+  --shiki-token-link: #8ab2ff;
+}

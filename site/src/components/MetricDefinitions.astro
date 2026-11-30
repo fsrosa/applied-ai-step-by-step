@@ -1,0 +1,35 @@
+---
+import type { MetricDef } from "@contract/lesson";
+
+interface Props {
+  metrics: readonly MetricDef[];
+}
+const { metrics } = Astro.props;
+const FORMAT = {
+  integer: "count",
+  decimal: "number",
+  percent: "percent",
+  duration_ms: "duration",
+  usd: "US dollars",
+} as const;
+---
+
+<section class="panel" aria-labelledby="metric-defs-title">
+  <h2 id="metric-defs-title" class="eyebrow panel__title">
+    What the metrics mean
+  </h2>
+  <dl class="defs">
+    {metrics.map((m) => (
+      <div>
+        <dt>
+          {m.label}
+          <span class="defs__fmt">
+            {m.better === "up" ? "▲ higher is better" : "▼ lower is better"} · {FORMAT[m.format]}
+            {m.unit && ` (${m.unit})`}
+          </span>
+        </dt>
+        <dd>{m.description}</dd>
+      </div>
+    ))}
+  </dl>
+</section>

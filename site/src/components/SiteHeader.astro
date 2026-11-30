@@ -1,0 +1,47 @@
+---
+import { SITE } from "../site.config";
+import Icon from "./Icon.astro";
+import Wordmark from "./Wordmark.astro";
+
+interface Props {
+  preview: boolean;
+  hasDrawer: boolean;
+  current?: "home" | "about" | null;
+}
+const { preview, hasDrawer, current = null } = Astro.props;
+---
+
+<header class="site-header">
+  <div class="site-header__inner">
+    {hasDrawer && (
+      <button type="button" class="icon-btn drawer-btn" data-drawer-open aria-haspopup="dialog">
+        <Icon name="menu" size={18} />
+        <span class="visually-hidden">Open the lesson list</span>
+      </button>
+    )}
+    <Wordmark current={current === "home"} />
+    {preview && (
+      <span class="preview-pill" title="Preview build: includes fixtures and illustrative numbers">
+        PREVIEW
+      </span>
+    )}
+    <span class="site-header__spacer"></span>
+    <nav class="site-header__nav" aria-label="Site">
+      <a class="header-link header-link--text" href="/#tracks">
+        Lessons
+      </a>
+      <a class="header-link" href="/about" aria-current={current === "about" ? "page" : undefined}>
+        About
+      </a>
+      <a class="icon-btn" href={SITE.repoUrl} rel="noopener noreferrer" target="_blank">
+        <Icon name="github" size={18} />
+        <span class="visually-hidden">Source on GitHub (opens in a new tab)</span>
+      </a>
+      <button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-pressed="false">
+        <Icon name="sun" size={18} class="icon--sun" />
+        <Icon name="moon" size={18} class="icon--moon" />
+        <span class="visually-hidden">Dark theme</span>
+      </button>
+    </nav>
+  </div>
+</header>

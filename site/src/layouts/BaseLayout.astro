@@ -1,0 +1,62 @@
+---
+import BaseHead, { type Seo } from "../components/BaseHead.astro";
+import Footer from "../components/Footer.astro";
+import Icon from "../components/Icon.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import Sidebar from "../components/Sidebar.astro";
+import { getSiteContent } from "../content/sources";
+import "../styles/tokens.css";
+import "../styles/global.css";
+
+interface Props {
+  seo: Seo;
+  /** Show the catalog sidebar (lesson pages). */
+  sidebar?: boolean;
+  currentId?: string | null;
+  current?: "home" | "about" | null;
+  narrow?: boolean;
+}
+
+const { seo, sidebar = false, currentId = null, current = null, narrow = false } = Astro.props;
+const content = getSiteContent();
+---
+
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <BaseHead seo={seo} noindex={content.noindex} />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">
+      Skip to content
+    </a>
+    <SiteHeader preview={content.mode === "preview"} hasDrawer={sidebar} current={current} />
+    <div class:list={["shell", { "shell--wide": !sidebar }]}>
+      {sidebar && (
+        <aside class="sidebar" aria-label="Lesson catalog">
+          <Sidebar nav={content.nav} currentId={currentId} label="Lessons" />
+        </aside>
+      )}
+      <main id="main" class:list={["content", { "content--narrow": narrow }]} tabindex="-1">
+        <slot />
+        <Footer />
+      </main>
+    </div>
+    {sidebar && (
+      <dialog class="drawer" data-drawer aria-label="Lesson list">
+        <div class="drawer__bar">
+          <span class="eyebrow">Lessons</span>
+          <button type="button" class="icon-btn" data-drawer-close>
+            <Icon name="close" size={18} />
+            <span class="visually-hidden">Close the lesson list</span>
+          </button>
+        </div>
+        <Sidebar nav={content.nav} currentId={currentId} label="Lessons (drawer)" />
+      </dialog>
+    )}
+    <script>
+      import "../scripts/site";
+    </script>
+  </body>
+</html>

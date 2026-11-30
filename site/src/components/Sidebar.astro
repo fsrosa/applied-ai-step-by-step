@@ -1,0 +1,49 @@
+---
+import type { Navigation } from "../domain/catalog-nav";
+
+interface Props {
+  nav: Navigation;
+  currentId?: string | null;
+  label: string;
+}
+const { nav, currentId = null, label } = Astro.props;
+const TAG_TEXT = { coming_soon: "Soon", preview: "Preview" } as const;
+---
+
+<nav class="catalog" aria-label={label}>
+  <p class="catalog__intro">
+    From a first reliable LLM call to a production-grade system, one measured step at a time.
+  </p>
+  {nav.tracks.map((track) => (
+    <section class="catalog__track">
+      <h2 class="catalog__track-head eyebrow">
+        <span class="catalog__num">{track.number}</span>
+        <span>{track.title}</span>
+      </h2>
+      <ul class="catalog__list">
+        {track.entries.map((e) => (
+          <li>
+            {e.href ? (
+              <a
+                class:list={["catalog__entry", { "is-fixture": e.tag === "preview" }]}
+                href={e.href}
+                aria-current={e.id === currentId ? "page" : undefined}
+              >
+                <span>{e.title}</span>
+                {e.tag === "preview" && <span class="catalog__tag">{TAG_TEXT.preview}</span>}
+              </a>
+            ) : (
+              <span class="catalog__entry is-soon">
+                <span>{e.title}</span>
+                <span class="catalog__tag">
+                  <span class="visually-hidden">, </span>
+                  {TAG_TEXT.coming_soon}
+                </span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</nav>

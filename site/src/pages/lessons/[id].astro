@@ -1,0 +1,39 @@
+---
+import type { GetStaticPaths } from "astro";
+import LessonHeader from "../../components/LessonHeader.astro";
+import LessonPager from "../../components/LessonPager.astro";
+import MetricDefinitions from "../../components/MetricDefinitions.astro";
+import NoscriptTranscript from "../../components/NoscriptTranscript.astro";
+import PlaceholderBanner from "../../components/PlaceholderBanner.astro";
+import ProvenanceCard from "../../components/ProvenanceCard.astro";
+import { highlightSteps } from "../../content/highlight";
+import { lessonPageModel } from "../../content/site-content";
+import { getSiteContent } from "../../content/sources";
+import { lessonSeo } from "../../domain/lesson-meta";
+import LessonPlayer from "../../islands/LessonPlayer";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import "../../styles/player.css";
+import "../../styles/diagram.css";
+
+export const getStaticPaths = (() =>
+  getSiteContent().nav.routable.map((id) => ({ params: { id } }))) satisfies GetStaticPaths;
+
+const id = Astro.params.id as string;
+const model = lessonPageModel(getSiteContent(), id);
+const { lesson, position, prev, next } = model;
+const codeHtml = await highlightSteps(lesson);
+const seo = lessonSeo(lesson, position, Astro.site?.toString() ?? "http://localhost:4321");
+---
+
+<BaseLayout seo={seo} sidebar currentId={id}>
+  {lesson.provenance.placeholder && <PlaceholderBanner />}
+  <LessonPlayer client:load lesson={lesson} codeHtml={codeHtml} pager={{ prev, next }}>
+    <LessonHeader lesson={lesson} position={position} />
+  </LessonPlayer>
+  <NoscriptTranscript lesson={lesson} />
+  <div class="lesson-extra">
+    <MetricDefinitions metrics={lesson.metrics} />
+    <ProvenanceCard provenance={lesson.provenance} />
+  </div>
+  <LessonPager prev={prev} next={next} />
+</BaseLayout>

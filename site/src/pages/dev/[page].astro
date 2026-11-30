@@ -1,0 +1,110 @@
+---
+/** Design QA page, preview builds only: every kind, status, tone, style and flow in one player. */
+import type { GetStaticPaths } from "astro";
+import type { EntityKind } from "@contract/lesson";
+import PlaceholderBanner from "../../components/PlaceholderBanner.astro";
+import { highlightSteps } from "../../content/highlight";
+import { getSiteContent } from "../../content/sources";
+import { kitchenSink } from "../../dev/kitchen-sink";
+import { gridGeometry, layoutWarnings } from "../../domain/geometry";
+import { absoluteUrl } from "../../domain/lesson-meta";
+import { kindName } from "../../domain/scene-description";
+import { ICONS } from "../../islands/diagram/icons";
+import LessonPlayer from "../../islands/LessonPlayer";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import "../../styles/player.css";
+import "../../styles/diagram.css";
+
+export const getStaticPaths = (() =>
+  getSiteContent().mode === "preview" ? [{ params: { page: "kitchen-sink" } }] : []) satisfies GetStaticPaths;
+
+const lesson = kitchenSink;
+const codeHtml = await highlightSteps(lesson);
+const geo = gridGeometry(lesson.layout);
+const warnings = lesson.steps.flatMap((s) => layoutWarnings(s.scene, geo).map((w) => ({ step: s.id, ...w })));
+const kinds = Object.keys(ICONS) as EntityKind[];
+const siteUrl = Astro.site?.toString() ?? "http://localhost:4321";
+const seo = {
+  title: "Kitchen sink · dev",
+  description: "Design QA for the lesson player.",
+  canonical: absoluteUrl(siteUrl, "dev/kitchen-sink"),
+  ogImage: absoluteUrl(siteUrl, "og/default.png"),
+  ogImageAlt: "Kitchen sink",
+  ogType: "website" as const,
+};
+---
+
+<BaseLayout seo={seo} sidebar>
+  <PlaceholderBanner />
+  <LessonPlayer client:load lesson={lesson} codeHtml={codeHtml} pager={{ prev: null, next: null }}>
+    <header class="lesson-head">
+      <p class="lesson-head__crumb eyebrow">
+        <span class="lesson-head__track">Dev</span>
+      </p>
+      <h1 class="lesson-head__title">{lesson.title}</h1>
+      <p class="lesson-head__summary">{lesson.summary}</p>
+    </header>
+  </LessonPlayer>
+  <div class="lesson-extra">
+    <section class="panel" aria-labelledby="warn-title">
+      <h2 id="warn-title" class="eyebrow panel__title">
+        Layout warnings ({warnings.length})
+      </h2>
+      {warnings.length === 0 ? (
+        <p>No link crosses a component and no label overlaps one.</p>
+      ) : (
+        <ul>
+          {warnings.map((w) => (
+            <li>
+              <code>{w.step}</code> {w.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+    <section class="panel" aria-labelledby="icons-title">
+      <h2 id="icons-title" class="eyebrow panel__title">
+        Entity icons ({kinds.length})
+      </h2>
+      <ul class="icon-grid">
+        {kinds.map((k) => (
+          <li>
+            <svg viewBox="0 0 24 24" width="24" height="24" class="icon-grid__glyph" aria-hidden="true">
+              <path d={ICONS[k].d} />
+              {ICONS[k].fill && <path d={ICONS[k].fill} class="icon-grid__fill" />}
+            </svg>
+            <span>{kindName(k)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .icon-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.8125rem;
+  }
+  .icon-grid li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .icon-grid__glyph path {
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .icon-grid__glyph .icon-grid__fill {
+    fill: var(--text-muted);
+    stroke: none;
+  }
+</style>

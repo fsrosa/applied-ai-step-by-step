@@ -1,0 +1,39 @@
+---
+import { SITE } from "../site.config";
+import Icon from "./Icon.astro";
+---
+
+<footer class="site-footer">
+  <div class="site-footer__row">
+    <p>
+      Built by {SITE.author.name}. Code and content:
+      <a href={SITE.licenseUrl} rel="noopener noreferrer" target="_blank">
+        {SITE.license}
+        <span class="visually-hidden"> licence (opens in a new tab)</span>
+      </a>
+      .
+    </p>
+    <ul class="site-footer__links">
+      <li>
+        <a href={SITE.author.github} rel="me noopener noreferrer" target="_blank">
+          <Icon name="github" size={14} />
+          GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+      </li>
+      <li>
+        <a href={SITE.author.linkedin} rel="me noopener noreferrer" target="_blank">
+          <Icon name="linkedin" size={14} />
+          LinkedIn<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+      </li>
+      <li>
+        <a href={SITE.repoUrl} rel="noopener noreferrer" target="_blank">
+          Source<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+      </li>
+      <li>
+        <a href="/about">About</a>
+      </li>
+    </ul>
+  </div>
+</footer>

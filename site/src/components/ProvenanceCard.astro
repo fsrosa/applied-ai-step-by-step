@@ -1,0 +1,75 @@
+---
+import type { Provenance } from "@contract/lesson";
+import { labCommitUrl } from "../domain/lesson-meta";
+import { SITE } from "../site.config";
+
+interface Props {
+  provenance: Provenance;
+}
+const { provenance: p } = Astro.props;
+const commitUrl = labCommitUrl(p, SITE.repoUrl);
+const shortRev = (rev: string) => (rev.length > 12 ? rev.slice(0, 7) : rev);
+---
+
+<section class="panel" aria-labelledby="provenance-title">
+  <h2 id="provenance-title" class="eyebrow panel__title">
+    How these numbers were produced
+  </h2>
+  <dl class="prov">
+    <dt>Models</dt>
+    <dd>
+      <ul>
+        {p.models.map((m) => (
+          <li>
+            <code>{m.name}</code> <span class="prov__sub">{m.role}</span>
+          </li>
+        ))}
+      </ul>
+    </dd>
+    <dt>Datasets</dt>
+    <dd>
+      <ul>
+        {p.datasets.map((d) => (
+          <li>
+            <a href={d.url} rel="noopener noreferrer" target="_blank">
+              {d.name}
+              {d.subset && ` (${d.subset})`}
+              <span class="visually-hidden"> (opens in a new tab)</span>
+            </a>{" "}
+            <span class="prov__sub">
+              {d.license}
+              {d.revision && (
+                <>
+                  {" · rev "}
+                  <span title={d.revision}>{shortRev(d.revision)}</span>
+                </>
+              )}
+              {d.sample_size !== null && ` · n = ${d.sample_size.toLocaleString("en-US")}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </dd>
+    <dt>Run date</dt>
+    <dd>
+      <time datetime={p.run_date}>{p.run_date}</time>
+    </dd>
+    <dt>Lab commit</dt>
+    <dd>
+      {commitUrl ? (
+        <a href={commitUrl} rel="noopener noreferrer" target="_blank">
+          <code>{p.lab_commit.slice(0, 7)}</code>
+          <span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+      ) : (
+        <span class="prov__sub">{p.placeholder ? "not measured yet" : p.lab_commit}</span>
+      )}
+    </dd>
+    {p.notes && (
+      <>
+        <dt>Notes</dt>
+        <dd>{p.notes}</dd>
+      </>
+    )}
+  </dl>
+</section>

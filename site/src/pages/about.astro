@@ -1,0 +1,127 @@
+---
+import Icon from "../components/Icon.astro";
+import { absoluteUrl, SITE_NAME } from "../domain/lesson-meta";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SITE } from "../site.config";
+import "../styles/about.css";
+
+const siteUrl = Astro.site?.toString() ?? "http://localhost:4321";
+const seo = {
+  title: `About · ${SITE_NAME}`,
+  description: "How the lessons are built and measured, who writes them, and the stack behind the site.",
+  canonical: absoluteUrl(siteUrl, "about"),
+  ogImage: absoluteUrl(siteUrl, "og/default.png"),
+  ogImageAlt: `${SITE_NAME}: an architecture diagram with a gateway, a model, traces and evals.`,
+  ogType: "website" as const,
+  jsonLd: {
+    "@context": "https://schema.org",
+    "@type": "AboutPage",
+    name: `About ${SITE_NAME}`,
+    url: absoluteUrl(siteUrl, "about"),
+    author: { "@type": "Person", name: SITE.author.name, sameAs: [SITE.author.github, SITE.author.linkedin] },
+  },
+};
+---
+
+<BaseLayout seo={seo} current="about" narrow>
+  <article class="about">
+    <header class="about__head">
+      <p class="eyebrow">About</p>
+      <h1 class="about__title">Lessons you can replay, numbers you can check</h1>
+      <p class="about__lead">
+        {SITE_NAME} is a set of interactive walkthroughs of applied AI engineering. Each lesson is a short story told in
+        steps: the naive version, the techniques that fix it, the trade-off they cost, and a recap.
+      </p>
+    </header>
+
+    <section class="author card" aria-labelledby="author-title">
+      <span class="author__initials" aria-hidden="true">
+        {SITE.author.initials}
+      </span>
+      <div class="author__body">
+        <h2 id="author-title" class="author__name">
+          {SITE.author.name}
+        </h2>
+        <p class="author__role">{SITE.author.role}</p>
+        <ul class="author__links">
+          <li>
+            <a class="btn" href={SITE.author.github} rel="me noopener noreferrer" target="_blank">
+              <Icon name="github" />
+              GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+            </a>
+          </li>
+          <li>
+            <a class="btn" href={SITE.author.linkedin} rel="me noopener noreferrer" target="_blank">
+              <Icon name="linkedin" />
+              LinkedIn<span class="visually-hidden"> (opens in a new tab)</span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="prose">
+      <h2>Method</h2>
+      <p>
+        Every lesson comes from a lab run in the same repository. The lab implements each step as a variant, runs it
+        against a public dataset through a LiteLLM gateway, traces every call in Langfuse and exports the result as one
+        JSON file. The site only replays that file: it does not call any model and has no backend.
+      </p>
+      <ul>
+        <li>
+          <strong>Datasets</strong> are public, pinned to a revision and sampled small on purpose. The sample size sits
+          next to every number.
+        </li>
+        <li>
+          <strong>Metrics</strong> are defined per lesson (success rate, latency, cost, tokens). Deltas always compare a
+          step with the one before it.
+        </li>
+        <li>
+          <strong>Provenance</strong> lists the models, datasets, run date and lab commit at the end of each lesson.
+          Steps with a public trace link to it.
+        </li>
+        <li>
+          <strong>Budgets</strong> are enforced by the gateway, so cost is measured like any other trade-off.
+        </li>
+      </ul>
+
+      <h2>How to read a lesson</h2>
+      <p>
+        Use the stepper, the arrow keys or a swipe to move between steps. The diagram animates only what changed, then
+        plays the messages of that step in order. Metric chips show each value and how it moved from the previous step:
+        <span class="about__good">green</span> means better and <span class="about__bad">red</span> means worse,
+        whichever direction the number went. Press <kbd>?</kbd> on a lesson for every shortcut.
+      </p>
+
+      <h2>Stack</h2>
+      <p>
+        Static{" "}
+        <a href="https://astro.build" rel="noopener noreferrer" target="_blank">
+          Astro<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>{" "}
+        with one React island for the player. The diagram is hand-drawn SVG animated with a single
+        <code>requestAnimationFrame</code> clock, and every rule it follows (diffs, phases, flow order, number
+        formatting) is a pure, unit-tested function. Hosted on Vercel, no analytics, no cookies.
+      </p>
+
+      <h2>Colophon</h2>
+      <p>
+        Type is IBM Plex Sans and IBM Plex Mono (SIL Open Font License), self-hosted. Most diagram icons are from Lucide
+        (ISC licence); a few are drawn for this site.
+      </p>
+
+      <h2>Licence</h2>
+      <p>
+        Code and lesson content are available under the{" "}
+        <a href={SITE.licenseUrl} rel="noopener noreferrer" target="_blank">
+          MIT licence<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+        . The source, including the lab, is on{" "}
+        <a href={SITE.repoUrl} rel="noopener noreferrer" target="_blank">
+          GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+        .
+      </p>
+    </div>
+  </article>
+</BaseLayout>

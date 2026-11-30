@@ -1,0 +1,15 @@
+---
+/** "The step trace": a polyline rising in three steps, ending on an accent node (design.md §8). */
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+---
+
+<svg class:list={["mark", className]} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+  <path class="mark-trace" d="M3 26h7v-7h7v-7h7V6"></path>
+  <circle class="mark-node" cx="10" cy="26" r="2.2"></circle>
+  <circle class="mark-node" cx="17" cy="19" r="2.2"></circle>
+  <circle class="mark-node" cx="24" cy="12" r="2.2"></circle>
+  <circle class="mark-end" cx="24" cy="6" r="3.4"></circle>
+</svg>

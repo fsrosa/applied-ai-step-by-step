@@ -1,0 +1,29 @@
+---
+import type { Lesson } from "@contract/lesson";
+import { plainText } from "../domain/markdown";
+import { CHAPTER_LABEL } from "../domain/player";
+
+interface Props {
+  lesson: Lesson;
+}
+const { lesson } = Astro.props;
+---
+
+<noscript>
+  <section class="panel noscript-transcript" aria-label="Lesson transcript">
+    <p class="eyebrow">Transcript (JavaScript is off, so the interactive player is static)</p>
+    <ol>
+      {lesson.steps.map((s, i) => (
+        <li>
+          <h2>
+            {i + 1}. {s.title} <span class="eyebrow">{CHAPTER_LABEL[s.chapter]}</span>
+          </h2>
+          {s.body.map((p) => (
+            <p>{plainText(p)}</p>
+          ))}
+          {s.callout && <p>{plainText(s.callout.text)}</p>}
+        </li>
+      ))}
+    </ol>
+  </section>
+</noscript>

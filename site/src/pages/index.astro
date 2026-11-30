@@ -1,0 +1,178 @@
+---
+import Icon from "../components/Icon.astro";
+import { heroLayout, heroScene } from "../content/hero-scene";
+import { getSiteContent } from "../content/sources";
+import { firstRoutable } from "../domain/catalog-nav";
+import { absoluteUrl, SITE_NAME } from "../domain/lesson-meta";
+import { describeScene } from "../domain/scene-description";
+import { StaticScene } from "../islands/diagram/StageCanvas";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SITE } from "../site.config";
+import "../styles/diagram.css";
+import "../styles/home.css";
+
+const content = getSiteContent();
+const siteUrl = Astro.site?.toString() ?? "http://localhost:4321";
+const first = firstRoutable(content.nav);
+const firstLesson = first ? (content.lessonsById.get(first.id)?.lesson ?? null) : null;
+const recap = firstLesson?.steps[firstLesson.steps.length - 1] ?? null;
+const scene = recap?.scene ?? heroScene;
+const layout = firstLesson?.layout ?? heroLayout;
+const catalogTracks = content.nav.tracks.filter((t) => t.id !== "fixtures");
+const lessonCount = catalogTracks.reduce((n, t) => n + t.entries.length, 0);
+
+const seo = {
+  title: `${SITE_NAME}: applied AI engineering, measured`,
+  description: SITE.description,
+  canonical: absoluteUrl(siteUrl, ""),
+  ogImage: absoluteUrl(siteUrl, "og/default.png"),
+  ogImageAlt: `${SITE_NAME}: an architecture diagram with a gateway, a model, traces and evals.`,
+  ogType: "website" as const,
+  jsonLd: [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: SITE_NAME,
+      url: absoluteUrl(siteUrl, ""),
+      description: SITE.description,
+      inLanguage: "en",
+      author: { "@type": "Person", name: SITE.author.name },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "Person",
+      name: SITE.author.name,
+      jobTitle: SITE.author.role,
+      sameAs: [SITE.author.github, SITE.author.linkedin],
+    },
+  ],
+};
+---
+
+<BaseLayout seo={seo} current="home">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero__copy">
+      <p class="eyebrow hero__eyebrow">
+        <span class="hero__dot" aria-hidden="true"></span>
+        {lessonCount} lessons · {catalogTracks.length} tracks · real runs
+      </p>
+      <h1 id="hero-title" class="hero__title">
+        Applied AI engineering, <span class="hero__title-tail">measured step by step.</span>
+      </h1>
+      <p class="hero__lead">
+        Each lesson starts from the naive version of a pattern and fixes it one change at a time. Every step is a
+        variant the lab actually ran, so the diagram, the numbers and the trade-offs move together.
+      </p>
+      <div class="hero__cta">
+        {first?.href ? (
+          <a class="btn btn--primary" href={first.href}>
+            Start with {first.title}
+            <Icon name="arrowRight" />
+          </a>
+        ) : (
+          <span class="hero__soon">
+            <span class="hero__soon-dot" aria-hidden="true" />
+            First lessons are being measured
+          </span>
+        )}
+        <a class="btn" href="/about">
+          How it works
+        </a>
+      </div>
+    </div>
+    <figure class="hero__figure">
+      <figcaption class="hero__caption">
+        <span class="eyebrow">{recap && firstLesson ? "Recap" : "Illustration"}</span>
+        <span class="hero__caption-text">
+          {recap && firstLesson ? firstLesson.title : "A typical production LLM path"}
+        </span>
+      </figcaption>
+      <div class="hero__stage">
+        <StaticScene
+          scene={scene}
+          layout={layout}
+          title={recap && firstLesson ? `Recap diagram of ${firstLesson.title}` : "Illustrative architecture"}
+          description={describeScene(scene)}
+        />
+      </div>
+    </figure>
+  </section>
+
+  <section id="tracks" class="tracks" aria-labelledby="tracks-title">
+    <div class="section-head">
+      <h2 id="tracks-title" class="section-title">
+        Tracks
+      </h2>
+      <p class="section-lead">Read in order or jump in where your system hurts. Lessons open as their lab runs land.</p>
+    </div>
+    <ol class="tracks__grid">
+      {content.nav.tracks.map((track) => (
+        <li class:list={["track", { "track--fixtures": track.id === "fixtures" }]}>
+          <div class="track__head">
+            <span class="track__num">{track.number}</span>
+            <h3 class="track__title">{track.title}</h3>
+          </div>
+          {track.summary && <p class="track__summary">{track.summary}</p>}
+          <ul class="track__lessons">
+            {track.entries.map((e) => (
+              <li class="track__lesson">
+                {e.href ? (
+                  <a class="track__link" href={e.href}>
+                    <span class="track__lesson-title">{e.title}</span>
+                    {e.summary && <span class="track__lesson-summary">{e.summary}</span>}
+                    <span class:list={["track__status", { "is-preview": e.tag === "preview" }]}>
+                      {e.tag === "preview" ? "Preview" : "Open"}
+                      <Icon name="arrowRight" size={13} />
+                    </span>
+                  </a>
+                ) : (
+                  <div class="track__link is-soon">
+                    <span class="track__lesson-title">{e.title}</span>
+                    {e.summary && <span class="track__lesson-summary">{e.summary}</span>}
+                    <span class="track__status">Coming soon</span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="method" aria-labelledby="method-title">
+    <div class="section-head">
+      <h2 id="method-title" class="section-title">
+        How the numbers are measured
+      </h2>
+      <p class="section-lead">
+        No synthetic benchmarks and no cherry-picked screenshots. The lab code is in the same repository.
+      </p>
+    </div>
+    <ul class="method__grid">
+      <li class="method__item">
+        <span class="method__num">01</span>
+        <h3>Real models through a gateway</h3>
+        <p>
+          Every call goes through a LiteLLM gateway and is traced in Langfuse, so each step links back to what happened.
+        </p>
+      </li>
+      <li class="method__item">
+        <span class="method__num">02</span>
+        <h3>Small, honest samples</h3>
+        <p>
+          Public datasets pinned to a revision, with the sample size shown next to every number. Small n is stated, not
+          hidden.
+        </p>
+      </li>
+      <li class="method__item">
+        <span class="method__num">03</span>
+        <h3>Budget-bounded runs</h3>
+        <p>
+          Cost is a metric like any other. Runs have a hard budget, and the price of each technique is part of its
+          trade-off.
+        </p>
+      </li>
+    </ul>
+  </section>
+</BaseLayout>

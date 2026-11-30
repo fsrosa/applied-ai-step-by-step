@@ -1,0 +1,63 @@
+---
+import monoMediumUrl from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2?url";
+import monoUrl from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url";
+import sansUrl from "@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2?url";
+import { THEME_INIT_SCRIPT } from "../lib/theme";
+import { SITE } from "../site.config";
+
+export interface Seo {
+  title: string;
+  description: string;
+  canonical: string;
+  ogImage: string;
+  ogImageAlt: string;
+  ogType: "website" | "article";
+  jsonLd?: Record<string, unknown> | Record<string, unknown>[] | null;
+}
+
+interface Props {
+  seo: Seo;
+  noindex: boolean;
+}
+
+const { seo, noindex } = Astro.props;
+const fontFaces = `
+@font-face{font-family:"IBM Plex Sans Variable";font-style:normal;font-display:swap;font-weight:100 700;src:url(${sansUrl}) format("woff2-variations"),url(${sansUrl}) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-display:swap;font-weight:400;src:url(${monoUrl}) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-display:swap;font-weight:500;src:url(${monoMediumUrl}) format("woff2")}`;
+const jsonLd = seo.jsonLd ? JSON.stringify(seo.jsonLd).replace(/</g, "\\u003c") : null;
+---
+
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{seo.title}</title>
+<meta name="description" content={seo.description} />
+<link rel="canonical" href={seo.canonical} />
+{noindex && <meta name="robots" content="noindex, nofollow" />}
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#F5F7FA" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0A0D11" media="(prefers-color-scheme: dark)" />
+<meta name="author" content={SITE.author.name} />
+<script is:inline set:html={THEME_INIT_SCRIPT} />
+<link rel="preload" href={sansUrl} as="font" type="font/woff2" crossorigin />
+<style is:inline set:html={fontFaces}></style>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
+
+<meta property="og:site_name" content={SITE.name} />
+<meta property="og:type" content={seo.ogType} />
+<meta property="og:title" content={seo.title} />
+<meta property="og:description" content={seo.description} />
+<meta property="og:url" content={seo.canonical} />
+<meta property="og:image" content={seo.ogImage} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={seo.ogImageAlt} />
+<meta property="og:locale" content="en_US" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={seo.title} />
+<meta name="twitter:description" content={seo.description} />
+<meta name="twitter:image" content={seo.ogImage} />
+<meta name="twitter:image:alt" content={seo.ogImageAlt} />
+{jsonLd && <script type="application/ld+json" is:inline set:html={jsonLd} />}

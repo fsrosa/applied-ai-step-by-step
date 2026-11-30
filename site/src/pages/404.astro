@@ -1,0 +1,80 @@
+---
+import { absoluteUrl, SITE_NAME } from "../domain/lesson-meta";
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const siteUrl = Astro.site?.toString() ?? "http://localhost:4321";
+const seo = {
+  title: `Page not found · ${SITE_NAME}`,
+  description: "This page does not exist. The lesson may not be published yet.",
+  canonical: absoluteUrl(siteUrl, "404"),
+  ogImage: absoluteUrl(siteUrl, "og/default.png"),
+  ogImageAlt: SITE_NAME,
+  ogType: "website" as const,
+};
+---
+
+<BaseLayout seo={seo} narrow>
+  <section class="notfound">
+    <svg class="notfound__trace" viewBox="0 0 240 60" aria-hidden="true">
+      <path d="M4 50h50v-20h50v20h40" class="notfound__line"></path>
+      <path d="M144 50h20" class="notfound__gap"></path>
+      <circle cx="176" cy="50" r="6" class="notfound__x"></circle>
+      <path d="M172 46l8 8M180 46l-8 8" class="notfound__xmark"></path>
+    </svg>
+    <p class="eyebrow">404 · Signal lost</p>
+    <h1 class="notfound__title">This page does not exist</h1>
+    <p class="notfound__text">
+      The link may be wrong, or the lesson is not published yet. Lessons open as their lab runs land.
+    </p>
+    <p>
+      <a class="btn btn--primary" href="/">
+        Back to the lessons
+      </a>
+    </p>
+  </section>
+</BaseLayout>
+
+<style>
+  .notfound {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
+    padding: 48px 0 24px;
+  }
+  .notfound__trace {
+    width: 240px;
+    height: 60px;
+    margin-bottom: 8px;
+  }
+  .notfound__line {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .notfound__gap {
+    fill: none;
+    stroke: var(--error);
+    stroke-width: 2;
+    stroke-dasharray: 3 4;
+  }
+  .notfound__x {
+    fill: var(--surface);
+    stroke: var(--error);
+    stroke-width: 1.5;
+  }
+  .notfound__xmark {
+    stroke: var(--error);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+  }
+  .notfound__title {
+    font-size: 2rem;
+    letter-spacing: -0.02em;
+  }
+  .notfound__text {
+    max-width: 52ch;
+    color: var(--text-muted);
+  }
+</style>

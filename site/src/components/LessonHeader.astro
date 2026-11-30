@@ -1,0 +1,38 @@
+---
+import type { Lesson } from "@contract/lesson";
+import type { LessonPosition } from "../domain/catalog-nav";
+
+interface Props {
+  lesson: Lesson;
+  position: LessonPosition | null;
+}
+const { lesson, position } = Astro.props;
+const LEVEL = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" } as const;
+---
+
+<header class="lesson-head">
+  <p class="lesson-head__crumb eyebrow">
+    {position && (
+      <>
+        <span class="lesson-head__track">
+          {position.trackNumber} · {position.trackTitle}
+        </span>
+        <span class="sep" aria-hidden="true">
+          /
+        </span>
+        <span>
+          Lesson {position.index} of {position.of}
+        </span>
+        <span class="sep" aria-hidden="true">
+          /
+        </span>
+      </>
+    )}
+    <span>
+      {lesson.steps.length} steps · {lesson.minutes} min
+    </span>
+    <span class="tag">{LEVEL[lesson.level]}</span>
+  </p>
+  <h1 class="lesson-head__title">{lesson.title}</h1>
+  <p class="lesson-head__summary">{lesson.summary}</p>
+</header>

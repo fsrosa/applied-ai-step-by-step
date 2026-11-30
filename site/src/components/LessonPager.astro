@@ -1,0 +1,26 @@
+---
+import type { NavEntry } from "../domain/catalog-nav";
+
+interface Props {
+  prev: NavEntry | null;
+  next: NavEntry | null;
+}
+const { prev, next } = Astro.props;
+---
+
+{(prev?.href || next?.href) && (
+  <nav class="pager" aria-label="Other lessons">
+    {prev?.href && (
+      <a class="pager__link" href={prev.href} rel="prev">
+        <span class="eyebrow">← Previous lesson</span>
+        <span class="pager__title">{prev.title}</span>
+      </a>
+    )}
+    {next?.href && (
+      <a class="pager__link pager__link--next" href={next.href} rel="next">
+        <span class="eyebrow">Next lesson →</span>
+        <span class="pager__title">{next.title}</span>
+      </a>
+    )}
+  </nav>
+)}
