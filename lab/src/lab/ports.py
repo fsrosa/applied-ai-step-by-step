@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -25,16 +26,22 @@ from lab.domain.types import (
 )
 
 if TYPE_CHECKING:
+    from lab.domain.datasets import LockEntry, SourceMeta
     from lab.lesson_api import DatasetInfo
 
 __all__ = [
+    "CALL_SCOPE",
+    "CallScope",
     "ChatGateway",
     "ChatRequest",
     "ChatResult",
     "Clock",
     "ContractIO",
     "DatasetFetcher",
+    "DatasetLock",
+    "DatasetSourceBackend",
     "EmbeddingBackend",
+    "FatalGatewayError",
     "GitInfo",
     "Hit",
     "KeywordDoc",
@@ -58,6 +65,24 @@ class TransportError(Exception):
     def __init__(self, message: str, *, retry_after_s: float | None = None) -> None:
         super().__init__(message)
         self.retry_after_s = retry_after_s
+
+
+class FatalGatewayError(Exception):
+    """Stops the whole run instead of failing one sample (e.g. a replay cassette miss)."""
+
+
+@dataclass(frozen=True)
+class CallScope:
+    """What the runner is measuring right now; set per sample task (asyncio copies contexts)."""
+
+    lesson: str
+    variant: str
+    sample_id: str
+    sample_index: int  # position in the selected, seeded prefix
+    traceparent: str | None = None
+
+
+CALL_SCOPE: ContextVar[CallScope | None] = ContextVar("lab_call_scope", default=None)
 
 
 class ChatGateway(Protocol):
@@ -186,6 +211,18 @@ class GitInfo(Protocol):
 
 class DatasetFetcher(Protocol):
     async def file(self, info: DatasetInfo, filename: str) -> Path: ...
+
+
+class DatasetSourceBackend(Protocol):
+    async def meta(self, info: DatasetInfo) -> SourceMeta: ...
+    async def download(
+        self, info: DatasetInfo, filename: str, *, offline: bool = False
+    ) -> Path: ...
+
+
+class DatasetLock(Protocol):
+    def read(self) -> dict[str, LockEntry]: ...
+    def write(self, entries: Mapping[str, LockEntry]) -> None: ...
 
 
 class TokenCounter(Protocol):

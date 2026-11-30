@@ -91,7 +91,7 @@ def make(
     ledger = ledger or MemoryLedger()
     git = StaticGit(commit="a" * 40)
     lessons = tmp_path / "lessons"
-    lessons.mkdir(exist_ok=True)
+    lessons.mkdir(parents=True, exist_ok=True)
     (lessons / "catalog.json").write_text(
         canonical_json(Catalog.model_validate(catalog(*lesson_ids)))
     )

@@ -48,7 +48,7 @@ from lab.orchestration.context import (
 from lab.orchestration.deps import ConfigError, Deps, VariantPlan, plan_variants
 from lab.orchestration.estimate import chat_aliases, estimate_plans
 from lab.orchestration.retry import RetryPolicy, TransportExhaustedError
-from lab.ports import TransportError
+from lab.ports import CALL_SCOPE, CallScope, FatalGatewayError, TransportError
 
 type RunStatus = Literal["complete", "aborted", "refused", "unhealthy", "dry_run", "up_to_date"]
 EXIT_CODES: dict[str, int] = {
@@ -110,6 +110,7 @@ class _Work:
     plan: VariantPlan
     samples: dict[str, Any]  # sample id -> sample, for this variant's remaining samples
     summary: VariantSummary
+    positions: dict[str, int]  # sample id -> index in the selected prefix
 
 
 async def run_lesson(
@@ -159,6 +160,7 @@ async def run_lesson(
                     selected=len(selected),
                     cached_before=len(cached & set(selected_ids)),
                 ),
+                positions={sid: i for i, sid in enumerate(selected_ids)},
             )
         )
         works[-1].summary.status = transition
@@ -419,7 +421,10 @@ async def _execute(
 
     async def guarded(variant_id: str, sample_id: str) -> None:
         deps.clock.fork()
-        await one(variant_id, sample_id)
+        try:
+            await one(variant_id, sample_id)
+        except FatalGatewayError as exc:
+            stop("aborted", f"{variant_id}/{sample_id}: {exc}")
 
     await asyncio.gather(*(asyncio.create_task(guarded(v, s)) for v, s in items))
     return outcome
@@ -444,6 +449,15 @@ async def _run_item(
         trace_seed=f"{plan.key.config_hash}:{sample.id}",
         metadata={"stratum": sample.stratum},
     ) as span:
+        CALL_SCOPE.set(
+            CallScope(
+                lesson=lesson.id,
+                variant=plan.variant.id,
+                sample_id=sample.id,
+                sample_index=w.positions[sample.id],
+                traceparent=span.traceparent(),
+            )
+        )
         recorder = SampleRecorder(started_ms=deps.clock.monotonic_ms())
         m = replace(metering, span=span)
         ctx = RunContext(
@@ -473,6 +487,9 @@ async def _run_item(
             output = result.model_dump(mode="json")
         except BudgetExceededError:
             recorder.refused = True
+        except FatalGatewayError:
+            _ledger(metering.budget, recorder, plan)
+            raise
         except TransportExhaustedError as exc:
             status, error = "transport_error", str(exc)
         except Exception as exc:
