@@ -283,10 +283,14 @@ Site consumption (site-side, documented here for alignment): `import type { Less
 3. **Metrics.** One chip per declared metric, in declared order. Values tween from the previous step's value. `delta = value(B) − value(A)` where A is the step immediately before B in reading order (also on deep links). No delta if either value is `null` or B is the first step. Classification: `improved` if (`better=up` and delta > 0) or (`better=down` and delta < 0); `regressed` if the opposite; `unchanged` if delta == 0. Colour comes only from this classification (no absolute thresholds in v1).
 4. **Formatting.** `percent`: `value × 100` with `precision` and `%`. `duration_ms`: `< 1000` → `N ms`, else seconds with one decimal. `usd`: `$` + `precision` decimals. `integer`/`decimal`: thousands separators + optional `unit`. `null`: `—`.
    Precise rules (shared by `lesson_contract.format_value` and the site; golden set in `contract/fixtures/format-vectors.json`, which both sides test against):
-   - **Rounding:** compute in float64 (`value * 100` for percent, `value / 1000` for seconds), then round the *exact* binary value to the target decimals, ties away from zero. For values ≥ 0 this is exactly JavaScript's `Number.prototype.toFixed` (not `Intl.NumberFormat`, not Python's `round`/`format`, which round ties to even). Consequences: `0.875` at 0 decimals → `88%`; `1.005` → `$1.00` (stored below the tie); `2650 ms` → `2.6 s`.
+   - **Rounding (decimal representation, half-up):** numbers are rounded as the reader sees them printed, never as binary floats. Algorithm:
+     1. Take the **shortest round-trip decimal string** of the float64 value: Python `repr(float(v))`, JavaScript `String(v)` (`Number#toString`). Both produce the same digits; only the notation differs (`1e-07` vs `1e-7`, `1e+16` vs `10000000000000000`), so parse it as `[-]digits[.digits][e±exp]` into an exact decimal (digits × 10^exp).
+     2. Scale by a **decimal point shift**, never a float multiply/divide: percent shifts +2 (×100), seconds shift −3 (÷1000).
+     3. Round to the target number of decimals **half-up on the magnitude** (ties away from zero) by looking at the first dropped digit (`≥ 5` → increment the kept digits). Python: `Decimal(repr(v)).scaleb(k).quantize(Decimal(1).scaleb(-p), ROUND_HALF_UP)`. TypeScript: a digit-string routine (BigInt or string arithmetic). **Not** `toFixed`, `Intl.NumberFormat`, `Math.round` or Python `round`/`format`, which all work on the binary value or round ties to even.
+     Consequences: `1150 ms` → `1.2 s`, `2650 ms` → `2.7 s`, `1.005` usd → `$1.01`, `2.5` at precision 0 → `3`, `0.145` percent at precision 0 → `15%`. Reference JS implementation: `contract/scripts/format-reference.mjs` (checked against the vectors by the contract tests).
    - **Grouping:** every number gets `,` thousands separators on its integer part (all formats, e.g. `1,234.6 s`, `$1,234.50`); `.` is the decimal point; decimals are padded to the requested count.
    - `percent`: `<n>%`, `precision` decimals, no space. `usd`: `$<n>`, `precision` decimals.
-   - `duration_ms`: the unit is chosen on the raw value: `value < 1000` → `<n> ms` with `precision` decimals (so `999.6` at precision 0 → `1,000 ms`); otherwise `<value / 1000> s` with exactly one decimal (`precision` ignored).
+   - `duration_ms`: round the value in ms to `precision` decimals first; if that **rounded** value is `< 1000` → `<rounded> ms`; otherwise seconds: the original value shifted −3 and rounded once to exactly one decimal (`precision` ignored), `<n> s`. So `999.4` → `999 ms`, `999.6` (precision 0) → `1.0 s`, `999.94` (precision 1) → `999.9 ms`, `1049.6` → `1.0 s` (no double rounding).
    - `integer` / `decimal`: `<n>` with `precision` decimals, then ` <unit>` (one space) when `unit` is non-empty.
    - `null` → `—` (U+2014), no unit.
 5. **Optional blocks.** Hide `callout`, `code`, `trace_url`, `measurement`, `in_production` when `null`/empty. Show a visible "illustrative numbers" banner when `provenance.placeholder` is `true`.
@@ -372,7 +376,7 @@ Site consumption (site-side, documented here for alignment): `import type { Less
 14. Ready lessons must not be placeholders; the example lives in `contract/fixtures/`, not `lessons/`.
 15. `schema_version` is an integer major (`1`).
 16. `json-schema-to-typescript` pinned in `contract/package.json` (contract stays independent of `site/`).
-17. Formatting rounds ties away from zero on the exact float64 value (JS `toFixed` semantics) and groups thousands in every format, so Python and TypeScript agree byte for byte.
+17. Formatting rounds the shortest decimal representation half-up (`1150 ms` → `1.2 s`, as a reader would round the printed number; `.planning/decisions.md`) and groups thousands in every format, so Python and TypeScript agree byte for byte.
 
 ## 11. Change Log (schema_version 1)
 
