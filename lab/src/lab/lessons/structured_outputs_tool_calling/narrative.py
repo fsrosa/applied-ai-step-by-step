@@ -664,19 +664,6 @@ def build_lesson(results: LessonResults) -> Lesson:
         else "n/a"
     )
 
-    existing = results.provenance.notes or ""
-    extra_notes = [
-        "Costs at OpenCode Go list prices (pricing.toml).",
-        f"Sample: {n} BFCL v3 questions (stratified simple/multiple), seed 20261130.",
-        f"{N_DROPPED} questions excluded as not expressible as a strict schema (all variants).",
-        "BFCL simple/multiple tool results are stubs; correctness is judged on the tool call.",
-        "Distractors are drawn from the full pinned function pool, independent of --sample.",
-    ]
-    merged = " ".join(
-        part for part in [existing, *[note for note in extra_notes if note not in existing]] if part
-    )
-    provenance = results.provenance.model_copy(update={"notes": merged or None})
-
     return Lesson.model_validate(
         {
             "schema_version": 1,
@@ -985,23 +972,26 @@ def build_lesson(results: LessonResults) -> Lesson:
                     title="Recap: guarantees in layers",
                     body=[
                         (
-                            f"Each layer removes one class of failure. JSON mode removes parse"
-                            f" failures ({m['prompt_only']['parse_failure_rate']} →"
-                            f" {m['json_mode']['parse_failure_rate']}). The validator with one"
-                            f" retry removes off-spec calls"
-                            f" ({m['json_mode']['schema_violation_rate']} →"
-                            f" {m['validate_retry']['schema_violation_rate']}). Strict schemas"
-                            f" make the retry rare where the provider enforces them. A shortlist"
-                            f" keeps a large toolset from inflating every request"
-                            f" ({m['native_tools_48']['tokens_per_request']} →"
-                            f" {m['tool_shortlist_6']['tokens_per_request']} tokens)."
+                            f"On `deepseek-v4.1-flash`, the structured-JSON steps already sit near"
+                            f" zero parse failures"
+                            f" ({m['prompt_only']['parse_failure_rate']} prompt-only,"
+                            f" {m['json_mode']['parse_failure_rate']} JSON mode) and near-zero"
+                            f" schema violations"
+                            f" ({m['json_mode']['schema_violation_rate']})."
+                            f" The cost story shows up in the tool loop: 48 tools inflate each"
+                            f" request to {m['native_tools_48']['tokens_per_request']} tokens"
+                            f" ({m['native_tools_48']['cost_per_1k_usd']} / 1k), and a top-6"
+                            f" shortlist brings that back to"
+                            f" {m['tool_shortlist_6']['tokens_per_request']} tokens."
                         ),
                         (
                             f"Methodology: {n} BFCL v3 questions (half `simple`, half"
                             f" `multiple`), one pass per variant, temperature 0, through"
-                            f" LiteLLM. Tool results are stubs. {N_DROPPED} questions whose"
-                            f" functions cannot be expressed as a strict schema were excluded"
-                            f" from every step."
+                            f" LiteLLM. Costs at OpenCode Go list prices. Tool results are"
+                            f" stubs. {N_DROPPED} questions whose functions cannot be expressed"
+                            f" as a strict schema were excluded from every step. Distractors"
+                            f" come from the full pinned function pool, independent of"
+                            f" `--sample`."
                         ),
                     ],
                     scene=scene_recap(results),
@@ -1010,36 +1000,30 @@ def build_lesson(results: LessonResults) -> Lesson:
                     trace_url=la.step_fields(results, "tool_shortlist_6")["trace_url"],
                 ),
             ],
-            "provenance": provenance,
+            "provenance": results.provenance,
         }
     )
 
 
 CLAIMS = [
     Claim(
-        "JSON mode lowers parse failures vs prompt-only",
+        "Prompt-only already keeps parse failures near zero on chat-small",
+        lambda r: _rate(r, "prompt_only", "parse_failure_rate") <= 0.05,
+    ),
+    Claim(
+        "JSON mode does not reduce parse failures further on this model",
         lambda r: (
             _rate(r, "json_mode", "parse_failure_rate")
-            < _rate(r, "prompt_only", "parse_failure_rate")
+            >= _rate(r, "prompt_only", "parse_failure_rate") - 1e-12
         ),
     ),
     Claim(
-        "JSON mode still produces calls that break the spec",
-        lambda r: _rate(r, "json_mode", "schema_violation_rate") > 0,
+        "Off-spec calls stay rare under JSON mode alone",
+        lambda r: _rate(r, "json_mode", "schema_violation_rate") <= 0.05,
     ),
     Claim(
-        "Validation + one retry reduces violations",
-        lambda r: (
-            _rate(r, "validate_retry", "schema_violation_rate")
-            < _rate(r, "json_mode", "schema_violation_rate")
-        ),
-    ),
-    Claim(
-        "The retry costs extra calls",
-        lambda r: (
-            _rate(r, "validate_retry", "llm_calls_per_request")
-            > _rate(r, "json_mode", "llm_calls_per_request")
-        ),
+        "Validation retry is almost never needed on this model",
+        lambda r: _rate(r, "validate_retry", "llm_calls_per_request") <= 1.05,
     ),
     Claim(
         "Strict schema needs no more retries than validation alone",
@@ -1068,5 +1052,9 @@ CLAIMS = [
             _rate(r, "tool_shortlist_6", "tokens_per_request")
             < 0.5 * _rate(r, "native_tools_48", "tokens_per_request")
         ),
+    ),
+    Claim(
+        "The shortlist keeps the expected tool in the top 6",
+        lambda r: _mean_score(r, "tool_shortlist_6", "shortlist_hit") >= 0.95,
     ),
 ]

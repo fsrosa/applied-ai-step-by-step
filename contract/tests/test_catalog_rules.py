@@ -74,20 +74,35 @@ def test_a_track_needs_at_least_one_lesson() -> None:
 def test_publishing_a_lesson_writes_the_catalog_in_canonical_form() -> None:
     text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
     catalog = Catalog.model_validate_json(text)
-    first_track = catalog.tracks[0]
-    entry = first_track.lessons[0].model_copy(update={"status": "ready"})
-    track = first_track.model_copy(update={"lessons": [entry, *first_track.lessons[1:]]})
-    published = Catalog.model_validate(
-        {"schema_version": 1, "tracks": [track, *catalog.tracks[1:]]}
+    # Flip a coming_soon entry so the test stays valid as lessons go ready.
+    track_i, lesson_i, entry = next(
+        (ti, li, lesson)
+        for ti, track in enumerate(catalog.tracks)
+        for li, lesson in enumerate(track.lessons)
+        if lesson.status == "coming_soon"
     )
+    track = catalog.tracks[track_i]
+    lessons = list(track.lessons)
+    lessons[lesson_i] = entry.model_copy(update={"status": "ready"})
+    published_track = track.model_copy(update={"lessons": lessons})
+    tracks = list(catalog.tracks)
+    tracks[track_i] = published_track
+    published = Catalog.model_validate({"schema_version": 1, "tracks": tracks})
 
     written = canonical_json(published)
 
     assert written.endswith("}\n")
     assert '      "lessons": [\n' in written
     assert is_canonical(written, Catalog.model_validate_json(written))
-    assert Catalog.model_validate_json(written).tracks[0].lessons[0].status == "ready"
-    assert written.replace('"status": "ready"', '"status": "coming_soon"', 1) == text
+    assert Catalog.model_validate_json(written).tracks[track_i].lessons[lesson_i].status == "ready"
+    # Round-trip: flipping that one entry back must restore the on-disk catalog.
+    restored_lessons = list(published.tracks[track_i].lessons)
+    restored_lessons[lesson_i] = entry
+    restored_track = published.tracks[track_i].model_copy(update={"lessons": restored_lessons})
+    restored_tracks = list(published.tracks)
+    restored_tracks[track_i] = restored_track
+    restored = Catalog.model_validate({"schema_version": 1, "tracks": restored_tracks})
+    assert canonical_json(restored) == text
 
 
 def test_a_catalog_entry_may_carry_a_one_line_summary_up_to_240_characters() -> None:
@@ -114,12 +129,15 @@ def test_every_v1_catalog_entry_has_a_summary_sentence() -> None:
         assert entry.summary and entry.summary.endswith("."), entry.id
 
 
-def test_the_v1_catalog_lists_nine_upcoming_lessons_in_four_tracks() -> None:
+def test_the_v1_catalog_lists_nine_lessons_in_four_tracks() -> None:
     text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
     catalog = Catalog.model_validate_json(text)
     entries = [entry for track in catalog.tracks for entry in track.lessons]
 
     assert [t.id for t in catalog.tracks] == ["foundations", "retrieval", "agents", "production"]
     assert len(entries) == 9
-    assert {entry.status for entry in entries} == {"coming_soon"}
+    assert {entry.status for entry in entries} <= {"coming_soon", "ready"}
+    for entry in entries:
+        if entry.status == "ready":
+            assert (REPO_DIR / "lessons" / f"{entry.id}.json").is_file(), entry.id
     assert canonical_json(catalog) == text

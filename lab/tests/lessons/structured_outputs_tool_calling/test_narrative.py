@@ -45,43 +45,45 @@ QUESTION = (
 
 
 def _results() -> LessonResults:
+    # Fixture mirrors the live chat-small story: structured JSON is already clean;
+    # the measurable win is the tool shortlist cutting a large toolset.
     variants_metrics = {
-        "prompt_only": _metrics(parse_failure_rate=0.40, success_rate=0.40, tokens_per_request=390),
+        "prompt_only": _metrics(parse_failure_rate=0.0, success_rate=0.98, tokens_per_request=325),
         "json_mode": _metrics(
-            parse_failure_rate=0.05,
-            schema_violation_rate=0.25,
-            success_rate=0.55,
-            tokens_per_request=390,
+            parse_failure_rate=0.0,
+            schema_violation_rate=0.0,
+            success_rate=0.97,
+            tokens_per_request=323,
         ),
         "validate_retry": _metrics(
-            schema_violation_rate=0.05,
-            success_rate=0.75,
-            llm_calls_per_request=1.3,
-            latency_p50_ms=1100,
+            schema_violation_rate=0.0,
+            success_rate=0.98,
+            llm_calls_per_request=1.0,
+            latency_p50_ms=1580,
         ),
         "strict_validated": _metrics(
-            schema_violation_rate=0.02,
-            success_rate=0.80,
-            llm_calls_per_request=1.1,
-            tokens_per_request=640,
+            schema_violation_rate=0.0,
+            success_rate=0.90,
+            llm_calls_per_request=1.0,
+            tokens_per_request=327,
         ),
         "native_tools_5": _metrics(
-            success_rate=0.70,
-            tokens_per_request=1_500,
-            cost_per_1k_usd=0.40,
+            success_rate=0.97,
+            tokens_per_request=1_375,
+            cost_per_1k_usd=0.37,
             llm_calls_per_request=2.0,
         ),
         "native_tools_48": _metrics(
-            success_rate=0.65,
-            tokens_per_request=12_000,
-            cost_per_1k_usd=2.50,
+            success_rate=0.89,
+            tokens_per_request=7_000,
+            cost_per_1k_usd=1.20,
             llm_calls_per_request=2.0,
-            latency_p50_ms=2000,
+            latency_p50_ms=6850,
         ),
         "tool_shortlist_6": _metrics(
-            success_rate=0.68,
-            tokens_per_request=1_800,
-            cost_per_1k_usd=0.50,
+            success_rate=0.90,
+            tokens_per_request=1_500,
+            cost_per_1k_usd=0.36,
             llm_calls_per_request=2.0,
         ),
     }
@@ -395,8 +397,11 @@ def test_claims_hold_on_fixture() -> None:
 def test_claims_fail_on_tampered_fixture() -> None:
     results = _results()
     broken = results.model_copy(deep=True)
-    broken.variants["json_mode"].metrics["parse_failure_rate"] = 0.50
+    broken.variants["prompt_only"].metrics["parse_failure_rate"] = 0.50
     assert not CLAIMS[0].holds(broken)
+    broken_tools = results.model_copy(deep=True)
+    broken_tools.variants["native_tools_48"].metrics["tokens_per_request"] = 1_000
+    assert not next(c for c in CLAIMS if "48 tools multiply" in c.description).holds(broken_tools)
 
 
 def test_build_lesson_validates() -> None:

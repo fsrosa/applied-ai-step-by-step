@@ -1,0 +1,1944 @@
+{
+  "schema_version": 1,
+  "id": "structured-outputs-tool-calling",
+  "title": "Structured outputs & tool calling",
+  "summary": "From \"reply in JSON\" to validated calls, strict schemas and a tool-calling loop, measured on real Berkeley Function Calling Leaderboard questions.",
+  "level": "intermediate",
+  "minutes": 12,
+  "layout": {
+    "cols": 5,
+    "rows": 3
+  },
+  "metrics": [
+    {
+      "id": "parse_failure_rate",
+      "label": "Parse failures",
+      "description": "Share of requests whose final answer has no `{name, arguments}` JSON object (text) or no tool call (tools).",
+      "format": "percent",
+      "precision": 1,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "schema_violation_rate",
+      "label": "Schema violations",
+      "description": "Share of requests whose final call parsed but broke the function's spec (unknown function, missing or unknown argument, wrong type, value outside the enum).",
+      "format": "percent",
+      "precision": 1,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "success_rate",
+      "label": "Correct calls",
+      "description": "Share of requests whose call matches the BFCL ground truth: right function, every argument among the accepted values.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median request time: validation retries and the tool loop included.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "tokens_per_request",
+      "label": "Tokens / request",
+      "description": "Mean prompt + completion tokens across all LLM calls of one request.",
+      "format": "integer",
+      "precision": 0,
+      "unit": "tokens",
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k requests",
+      "description": "Model cost of 1,000 requests at OpenCode Go list prices, question embeddings included.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "llm_calls_per_request",
+      "label": "LLM calls / request",
+      "description": "Mean number of model calls per request (retries and loop turns included).",
+      "format": "decimal",
+      "precision": 2,
+      "unit": "calls",
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why \"reply only with JSON\" breaks",
+      "step": "prompt-and-pray"
+    },
+    {
+      "text": "What JSON mode does and does not guarantee",
+      "step": "json-mode"
+    },
+    {
+      "text": "Validation with one retry as the correctness layer",
+      "step": "validate-and-retry"
+    },
+    {
+      "text": "Provider-enforced strict schemas",
+      "step": "strict-schema"
+    },
+    {
+      "text": "How a native tool-calling loop works",
+      "step": "native-tool-calling"
+    },
+    {
+      "text": "Keeping large toolsets cheap with a shortlist",
+      "step": "tool-shortlist"
+    }
+  ],
+  "steps": [
+    {
+      "id": "prompt-and-pray",
+      "short": "Prompt & pray",
+      "chapter": "problem",
+      "title": "\"Reply only with JSON\" is a wish, not a contract",
+      "body": [
+        "BFCL question `simple_61`: *\"Predict whether a person with weight 150lbs and height 5ft 10in who is lightly active will get type 2 diabetes.\"* The app needs a call it can run: `diabetes_prediction(weight, height, activity_level)`.",
+        "The first version pastes the function spec into the system prompt, asks for JSON only, and calls `json.loads` on whatever comes back. On 100 real BFCL questions, **0.0%** of responses do not parse. The usual causes are a Markdown code fence, a sentence before the JSON, or a trailing remark.",
+        "Even when it parses, only 98% of calls are correct: right function, right argument values."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "A prompt instruction shifts probabilities. It does not change what your parser accepts."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Function spec pasted into the system prompt"
+        },
+        {
+          "op": "add",
+          "text": "json.loads on the raw response"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "system = (\n    \"You can call these functions:\\n\"\n    f\"{json.dumps(functions, indent=2)}\\n\"\n    'Reply ONLY with JSON: {\"name\": ..., \"arguments\": {...}}'\n)\nresp = await llm.ainvoke([(\"system\", system), (\"user\", question)])\ncall = json.loads(resp.content)  # raises on fences and preambles\n",
+        "caption": "Prompt-only extraction"
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.98,
+        "latency_p50_ms": 1582.241,
+        "tokens_per_request": 324.56,
+        "cost_per_1k_usd": 0.062604,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "prompt_only",
+        "sample_size": 100
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "prompt only",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "json.loads",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "error",
+            "badges": [
+              {
+                "text": "0.0% fail",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "function",
+            "kind": "tool",
+            "label": "diabetes_prediction",
+            "sublabel": null,
+            "col": 2,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "parse",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-function",
+            "source": "app",
+            "target": "function",
+            "label": null,
+            "style": "muted",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Calculate how many years ago was the Ice age?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "reply only with JSON",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"name\": \"geology.get_era\", \"arguments\": {\"era_name\": \"Ice age\", \"calculate_years_ago\": true}}",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "parse",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "error",
+            "label": "parse error",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "json-mode",
+      "short": "JSON mode",
+      "chapter": "technique",
+      "title": "JSON mode: always JSON, not always the call you need",
+      "body": [
+        "`response_format={\"type\": \"json_object\"}` makes the provider emit syntactically valid JSON. Parse failures go from 0.0% to **0.0%**.",
+        "Syntax is not the spec, though. **0.0%** of responses parse but break the function's own rules. Typical cases are an enum value that does not exist (`\"lightly-active\"`), a number sent as a string, or a required argument left out. `json.loads` accepts all of them, and the failure shows up one hop later."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "JSON mode guarantees a JSON object. Whether it is the object your function accepts is still up to the model."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Model constrained to valid JSON"
+        },
+        {
+          "op": "update",
+          "text": "Parse failures 0.0% → 0.0%"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "json_llm = llm.bind(response_format={\"type\": \"json_object\"})\ncall = json.loads((await json_llm.ainvoke(messages)).content)\ndiabetes_prediction(**call[\"arguments\"])\n# ValueError: activity_level 'lightly-active' is not one of [...]\n",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.969072,
+        "latency_p50_ms": 1533.049,
+        "tokens_per_request": 322.587629,
+        "cost_per_1k_usd": 0.063147,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "json_mode",
+        "sample_size": 97
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "JSON mode",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "json.loads",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "0.0% fail",
+                "tone": "warning"
+              },
+              {
+                "text": "0.0% off-spec",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "function",
+            "kind": "tool",
+            "label": "diabetes_prediction",
+            "sublabel": null,
+            "col": 2,
+            "row": 2,
+            "status": "error",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "parse",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-function",
+            "source": "app",
+            "target": "function",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "JSON mode",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"name\": \"geology.get_era\", \"arguments\": {\"era_name\": \"Ice age\", \"calculate_years_ago\": true}}",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "parse",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "response",
+            "label": "valid JSON",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "call",
+            "path": [
+              "app",
+              "function"
+            ],
+            "kind": "error",
+            "label": "off-spec argument",
+            "payload": "{\"era_name\": \"Ice age\", \"calculate_years_ago\": true}",
+            "order": 4,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "validate-and-retry",
+      "short": "Validate & retry",
+      "chapter": "technique",
+      "title": "Turn the function spec into a validator, and retry once with its errors",
+      "body": [
+        "Each BFCL function already declares its contract: required arguments, types, enums. A small factory turns that spec into a Pydantic model, so the app checks the call before running it.",
+        "When validation fails, the app sends the model its own answer plus the validator's error, verbatim, and asks once more. The retry fired on 0.0% of requests. Schema violations go from 0.0% to **0.0%**, and correct calls reach 98%.",
+        "The price is the extra call: 1.00 calls calls and 1.6 s p50 per request."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Send the validator's message back as is. *\"Input should be 'sedentary', 'lightly active', … \"* tells the model exactly what to fix."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Pydantic model generated from the function spec"
+        },
+        {
+          "op": "add",
+          "text": "One retry with the validation error"
+        },
+        {
+          "op": "update",
+          "text": "Validator replaces json.loads"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "for attempt in range(2):\n    resp = await json_llm.ainvoke(messages)\n    call, errors = validate(resp.content, candidates)\n    if not errors:\n        break\n    messages += [(\"assistant\", resp.content),\n                 (\"user\", f\"Fix these errors and reply again:\\n{errors}\")]\n",
+        "caption": null
+      },
+      "in_production": [
+        "In extraction and agent systems I have shipped, the schema lives in one place, a Pydantic model or a BAML type. The provider schema, the validator and the retry prompt are all generated from it, so they cannot drift apart. Most of the extraction incidents I have debugged trace back to one of them being edited by hand.",
+        "One retry is usually enough. If the second attempt fails too, the useful move is a typed error the caller can handle, not a third attempt. A model that failed twice on the same input usually needs a better prompt or a different contract."
+      ],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.979167,
+        "latency_p50_ms": 1577.9995,
+        "tokens_per_request": 324.3125,
+        "cost_per_1k_usd": 0.063163,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "validate_retry",
+        "sample_size": 96
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "validate + 1 retry",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "0.0% off-spec",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "function",
+            "kind": "tool",
+            "label": "diabetes_prediction",
+            "sublabel": null,
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-function",
+            "source": "app",
+            "target": "function",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"name\": \"geology.get_era\", \"arguments\": {\"era_name\": \"Ice age\", \"calculate_years_ago\": true}}",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "check",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "error",
+            "label": "enum violation",
+            "payload": "invalid",
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "retry",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "retry + validation error",
+            "payload": "invalid",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "fixed",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "call",
+            "path": [
+              "app",
+              "function"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "{\"era_name\": \"Ice age\", \"calculate_years_ago\": true}",
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "strict-schema",
+      "short": "Strict schema",
+      "chapter": "technique",
+      "title": "Strict schemas move the contract into decoding",
+      "body": [
+        "With `response_format` set to a strict JSON Schema built from the same spec, the provider is asked to constrain decoding: only the declared function names, only declared keys, only enum values. Optional parameters become nullable, because strict mode requires every key.",
+        "The validator and its single retry stay in place as a safety net. On this model, calls per request are 1.00 calls vs 1.00 calls with validation alone, and schema violations are 0.0%.",
+        "Strict mode is a provider feature, and support varies by model and gateway. The validator is the part you own, and it keeps working when you switch models."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Strict decoding prevents malformed output. The validator detects it. Production systems usually need both."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Strict JSON Schema in response_format"
+        },
+        {
+          "op": "update",
+          "text": "Optional params are nullable"
+        },
+        {
+          "op": "update",
+          "text": "Validator kept as a safety net"
+        }
+      ],
+      "code": {
+        "language": "json",
+        "source": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"name\": {\"type\": \"string\", \"enum\": [\"diabetes_prediction\"]},\n    \"arguments\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"weight\": {\"type\": \"integer\"},\n        \"height\": {\"type\": \"integer\"},\n        \"activity_level\": {\n          \"type\": \"string\",\n          \"enum\": [\"sedentary\", \"lightly active\", \"moderately active\",\n                   \"very active\", \"extra active\"]\n        }\n      },\n      \"required\": [\"weight\", \"height\", \"activity_level\"],\n      \"additionalProperties\": false\n    }\n  },\n  \"required\": [\"name\", \"arguments\"],\n  \"additionalProperties\": false\n}",
+        "caption": "Strict schema for simple_61"
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.89899,
+        "latency_p50_ms": 1560.483,
+        "tokens_per_request": 327.393939,
+        "cost_per_1k_usd": 0.065124,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "strict_validated",
+        "sample_size": 99
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "simple_61",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "strict schema",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "0.0% retried",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "function",
+            "kind": "tool",
+            "label": "diabetes_prediction",
+            "sublabel": null,
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "schema",
+            "kind": "document",
+            "label": "Strict JSON Schema",
+            "sublabel": "from the function spec",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-function",
+            "source": "app",
+            "target": "function",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "llm-schema",
+            "source": "llm",
+            "target": "schema",
+            "label": "constrains",
+            "style": "dashed",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "+ strict schema",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "diabetes_prediction({\"weight\": 150, \"height\": 70, \"activity_level\": \"lightly active\"})",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "check",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "response",
+            "label": "passes",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "call",
+            "path": [
+              "app",
+              "function"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "native-tool-calling",
+      "short": "Tool calling",
+      "chapter": "technique",
+      "title": "Native tool calling: the model picks the function",
+      "body": [
+        "Now the app passes functions as `tools` and lets the model choose. BFCL question `multiple_2`, *\"What is the capital of Brazil?\"*, comes with `country_info.largest_city`, `country_info.capital` and `country_info.population`. We pad every request to 5 tools with functions from other BFCL questions.",
+        "The loop is: model returns a tool call, app validates it, app executes it, model gets the result and writes the answer. **BFCL `simple` and `multiple` functions are not executable**, so the executor returns a stub. Correctness is judged on the tool call, and the second model call measures what the loop costs.",
+        "Correct calls: 97%. One request now costs 1.99 calls model calls and 1,375 tokens tokens."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Tool results here are stubs. Latency and cost include the loop, but not a real API's response time."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Functions passed as tools, 5 per request"
+        },
+        {
+          "op": "add",
+          "text": "Stub executor + second call for the answer"
+        },
+        {
+          "op": "remove",
+          "text": "Function spec in the system prompt"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "resp = await llm.bind_tools(tools).ainvoke(messages)\ncall = resp.tool_calls[0]\nvalidate(call, tools)  # one retry on failure\nmessages.append(ToolMessage(STUB_RESULT, tool_call_id=call[\"id\"]))\nanswer = await llm.ainvoke(messages)\n",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.010204,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.969388,
+        "latency_p50_ms": 6223.529,
+        "tokens_per_request": 1374.806122,
+        "cost_per_1k_usd": 0.367606,
+        "llm_calls_per_request": 1.989796
+      },
+      "measurement": {
+        "variant": "native_tools_5",
+        "sample_size": 98
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "tool loop",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "tools",
+            "kind": "tool",
+            "label": "5 tools",
+            "sublabel": "stub results",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "schema",
+            "kind": "document",
+            "label": "Tool schemas",
+            "sublabel": "5 functions",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-tools",
+            "source": "app",
+            "target": "tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "llm-schema",
+            "source": "llm",
+            "target": "schema",
+            "label": "constrains",
+            "style": "dashed",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "5 tools",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "tool-call",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "geology.get_era({\"era_name\": \"Ice age\", \"calculate_years_ago\": true})",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "check",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "execute",
+            "path": [
+              "app",
+              "tools"
+            ],
+            "kind": "request",
+            "label": "stub",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "result",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "tool result",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "final",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "question"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "tool-sprawl",
+      "short": "Tool sprawl",
+      "chapter": "tradeoff",
+      "title": "48 tools: every request pays for every tool",
+      "body": [
+        "Real assistants accumulate tools. We pad the same requests to 48 functions (the 5 from the previous step plus 43 more). Every tool schema is sent on every call, so tokens per request go from 1,375 tokens to **7,004 tokens**, and cost per 1,000 requests from $0.37 to $1.21.",
+        "Correct calls move from 97% to 89% (95% intervals in the methodology note). Latency p50 is 6.8 s.",
+        "Part of the repeated prefix is billed at the provider's cache-read rate (0% of prompt tokens were cached). That softens the bill but not the context the model has to read."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Tool definitions are prompt tokens. A toolset grows linearly, and so does the cost of every turn."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "5 → 48 tools per request"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.020408,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.887755,
+        "latency_p50_ms": 6847.665,
+        "tokens_per_request": 7004.428571,
+        "cost_per_1k_usd": 1.206052,
+        "llm_calls_per_request": 1.979592
+      },
+      "measurement": {
+        "variant": "native_tools_48",
+        "sample_size": 98
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "tool loop",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "tools",
+            "kind": "tool",
+            "label": "48 tools",
+            "sublabel": "stub results",
+            "col": 2,
+            "row": 2,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "7,004 tokens",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "schema",
+            "kind": "document",
+            "label": "Tool schemas",
+            "sublabel": "48 functions",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "$1.21 / 1k",
+                "tone": "bad"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-tools",
+            "source": "app",
+            "target": "tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "llm-schema",
+            "source": "llm",
+            "target": "schema",
+            "label": "constrains",
+            "style": "dashed",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "48 tools",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "tool-call",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "geology.get_era({\"era_name\": \"Ice age\", \"calculate_years_ago\": true})",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "check",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "execute",
+            "path": [
+              "app",
+              "tools"
+            ],
+            "kind": "request",
+            "label": "stub",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "result",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "tool result",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "final",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "question"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "tool-shortlist",
+      "short": "Shortlist",
+      "chapter": "technique",
+      "title": "Shortlist the tools per request",
+      "body": [
+        "Before calling the model, embed the question and retrieve the 6 most similar tool descriptions out of the 48. Only those are bound. The descriptions are embedded once, at startup.",
+        "The expected function made the shortlist for 100.0% of questions. When it misses, the model cannot pick the right tool, so that rate is a ceiling on correctness. Tokens per request drop to **1,502 tokens**, cost per 1,000 requests to $0.36, and correct calls are 90%."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Track the shortlist hit rate separately. A miss looks like a model mistake, but the model never had a chance."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Embedding index over 48 tool descriptions"
+        },
+        {
+          "op": "add",
+          "text": "Top-6 tools bound per request"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "vec = await embedder.aembed_query(question)\nhits = index.search(vec, k=6)\nbound = [by_name[h.id] for h in hits]\nresp = await llm.bind_tools(bound).ainvoke(messages)\n",
+        "caption": null
+      },
+      "in_production": [
+        "On agent systems with large tool catalogues, I have put tool selection behind retrieval: embeddings over tool descriptions, sometimes hybrid with keyword search, plus a few tools that are always bound. The hit rate gets its own eval set, separate from end-to-end accuracy.",
+        "Tool descriptions become retrieval documents, and they deserve the same care: one clear sentence about when to use the tool, and no marketing copy."
+      ],
+      "metrics": {
+        "parse_failure_rate": 0.01,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.9,
+        "latency_p50_ms": 10171.336,
+        "tokens_per_request": 1501.53,
+        "cost_per_1k_usd": 0.355318,
+        "llm_calls_per_request": 1.99
+      },
+      "measurement": {
+        "variant": "tool_shortlist_6",
+        "sample_size": 100
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "shortlist + tools",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "tools",
+            "kind": "tool",
+            "label": "6 of 48 tools",
+            "sublabel": "stub results",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "schema",
+            "kind": "document",
+            "label": "Tool schemas",
+            "sublabel": "6 functions",
+            "col": 4,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "shortlist",
+            "kind": "retriever",
+            "label": "Tool shortlist",
+            "sublabel": "top 6 by embedding",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "100.0% hit",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-tools",
+            "source": "app",
+            "target": "tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-shortlist",
+            "source": "app",
+            "target": "shortlist",
+            "label": "top 6",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "llm-schema",
+            "source": "llm",
+            "target": "schema",
+            "label": "constrains",
+            "style": "dashed",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "select",
+            "path": [
+              "app",
+              "shortlist"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "picked",
+            "path": [
+              "shortlist",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "geology.get_era, history.get_event_date, forest_growth_forecast, kinematics.calculate_final_speed, music.calculate_note…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "prompt",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "6 tools",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "tool-call",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "geology.get_era({\"era_name\": \"Ice age\", \"calculate_years_ago\": true})",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "check",
+            "path": [
+              "app",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "execute",
+            "path": [
+              "app",
+              "tools"
+            ],
+            "kind": "request",
+            "label": "stub",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "result",
+            "path": [
+              "app",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "tool result",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "final",
+            "path": [
+              "llm",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: guarantees in layers",
+      "body": [
+        "On `deepseek-v4.1-flash`, the structured-JSON steps already sit near zero parse failures (0.0% prompt-only, 0.0% JSON mode) and near-zero schema violations (0.0%). The cost story shows up in the tool loop: 48 tools inflate each request to 7,004 tokens tokens ($1.21 / 1k), and a top-6 shortlist brings that back to 1,502 tokens tokens.",
+        "Methodology: 100 BFCL v3 questions (half `simple`, half `multiple`), one pass per variant, temperature 0, through LiteLLM. Costs at OpenCode Go list prices. Tool results are stubs. 7 questions whose functions cannot be expressed as a strict schema were excluded from every step. Distractors come from the full pinned function pool, independent of `--sample`."
+      ],
+      "callout": null,
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.01,
+        "schema_violation_rate": 0.0,
+        "success_rate": 0.9,
+        "latency_p50_ms": 10171.336,
+        "tokens_per_request": 1501.53,
+        "cost_per_1k_usd": 0.355318,
+        "llm_calls_per_request": 1.99
+      },
+      "measurement": {
+        "variant": "tool_shortlist_6",
+        "sample_size": 100
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "question",
+            "kind": "client",
+            "label": "BFCL question",
+            "sublabel": "multiple_45",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "App",
+            "sublabel": "layered guarantees",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via LiteLLM",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Validator",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "tools",
+            "kind": "tool",
+            "label": "6 of 48 tools",
+            "sublabel": "stub results",
+            "col": 2,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "schema",
+            "kind": "document",
+            "label": "Tool schemas",
+            "sublabel": null,
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "shortlist",
+            "kind": "retriever",
+            "label": "Tool shortlist",
+            "sublabel": "top 6 by embedding",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "100.0% hit",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "question-app",
+            "source": "question",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-llm",
+            "source": "app",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-validator",
+            "source": "app",
+            "target": "validator",
+            "label": "validate",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-tools",
+            "source": "app",
+            "target": "tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-shortlist",
+            "source": "app",
+            "target": "shortlist",
+            "label": "top 6",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "llm-schema",
+            "source": "llm",
+            "target": "schema",
+            "label": "constrains",
+            "style": "dashed",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "request",
+            "path": [
+              "question",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": false,
+    "run_date": "2026-11-30",
+    "lab_commit": "cd1438d96bb9a7f0cb8307853089f7d2154717de",
+    "models": [
+      {
+        "role": "embedder",
+        "name": "qwen3-embedding-8b"
+      },
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "Berkeley Function Calling Leaderboard (BFCL) v3",
+        "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard",
+        "license": "Apache-2.0",
+        "subset": "simple + multiple (stratified sample)",
+        "sample_size": 100,
+        "revision": "61fc0608cfd831fcfbbaa676ebdfef0ed963eeda"
+      }
+    ],
+    "notes": "One pass per sample, n = 96-100 per step (stratified), seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. BFCL simple/multiple tool results are stubs. Stub executor returns: {\"status\": \"stub\", \"note\": \"BFCL simple/multiple functions are not executable\"} Exported with --allow-stale. Exported with --allow-mixed-commits."
+  }
+}

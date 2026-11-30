@@ -10,7 +10,7 @@
           "id": "structured-outputs-tool-calling",
           "title": "Structured outputs & tool calling",
           "summary": "Move from prompt-only JSON to strict schemas, validation with retry and a tool-calling loop, measuring parse failures and correct calls at each step.",
-          "status": "coming_soon"
+          "status": "ready"
         },
         {
           "id": "evals-llm-judge-ci",
