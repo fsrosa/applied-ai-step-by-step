@@ -3,14 +3,18 @@ Append-only JSONL with fsync per batch; a torn last line (crash mid-write) is ig
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
-from lab.domain.types import RunKey, RunManifest, SampleRecord
+from lab.domain.types import RunKey, RunManifest, SampleRecord, ScoreValue
+
+type Scores = Mapping[str, ScoreValue]
 
 
 class FsResultStore:
@@ -81,6 +85,48 @@ class FsResultStore:
 
     def artifacts_dir(self, lesson_id: str, name: str) -> Path:
         return self.root / "artifacts" / lesson_id / name
+
+    def conversions_dir(self) -> Path:
+        return self.root / "artifacts" / "conversions"
+
+    def write_enrichment(self, key: RunKey, version: str, scores: Mapping[str, Scores]) -> None:
+        path = self._dir(key) / "enrichment.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = self.load_enrichment(key, version) or {}
+        existing.update({sid: dict(s) for sid, s in scores.items()})
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            for sample_id, sample_scores in sorted(existing.items()):
+                f.write(
+                    json.dumps(
+                        {"version": version, "sample_id": sample_id, "scores": sample_scores},
+                        sort_keys=True,
+                    )
+                    + "\n"
+                )
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def load_enrichment(self, key: RunKey, version: str) -> dict[str, Scores] | None:
+        path = self._dir(key) / "enrichment.jsonl"
+        if not path.is_file():
+            return None
+        by_id: dict[str, Scores] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                row: Any = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("version") != version:
+                continue
+            sample_id = row.get("sample_id")
+            scores = row.get("scores")
+            if isinstance(sample_id, str) and isinstance(scores, dict):
+                by_id[sample_id] = scores
+        return by_id or None
 
 
 def _heal_torn_line(path: Path) -> None:

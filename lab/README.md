@@ -66,7 +66,8 @@ uv run --project lab lab list          # lessons, variants, cached runs
 
 `list`, `doctor [--probe]`, `budget`, `datasets fetch|verify|lock <id>`, `estimate`,
 `run [--fake|--offline] [--sample N] [--variant V] [--max-usd X] [--force] [--sequential]
-[--dry-run] [--record-cassettes] [--allow-peak]`, `report`, `export [--check-only] [--allow-stale]
+[--dry-run] [--record-cassettes] [--allow-peak]`, `convert` (Docling cache; needs `make ocr-up`),
+`enrich` (Langfuse read-back), `report`, `export [--check-only] [--allow-stale]
 [--allow-mixed-commits]`, `publish`, `unpublish`, `cache ls|prune`.
 
 The global options `--lessons-dir`, `--cache-dir` and `--ledger` point the CLI at another
@@ -178,7 +179,11 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
 7. **Claims** (optional) are `Claim(description, holds)`, where `holds(results)` checks a
    statement the prose makes, for example "B is cheaper than A". Live exports enforce them;
    for fake and replay exports they are only warnings.
-8. **Optional extras.** `prepare(pctx, samples)` builds shared resources such as indexes,
+8. **Documents and enrichment.** Lessons 3 and 9 declare `documents(fetcher)` and run
+   `lab convert` under `make ocr-up` so Docling output is cached; `prepare` / `lab run` then
+   read the cache without Docling. Lesson 5 declares `enrichment` and uses `lab enrich` so
+   export never calls Langfuse. `FnVariant.tracing` controls off / on / sampled spans.
+9. **Optional extras.** `prepare(pctx, samples)` builds shared resources such as indexes,
    cached under `lab/.cache/artifacts/`. `PrepareContext` gives `llm`, `embedder`,
    `reranker`, `vector_store`, `keyword_index`, `artifacts`, `roles`, `clock`, `files` (the
    verified files of the lesson's locked datasets: `await pctx.files.file(info, name)`) and
@@ -195,11 +200,13 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    search returns at most 40 rows and filters after the scan; a non-exact store refuses
    `k > 40`). In-memory stores are always exact. Bump `prepare_version` when you change it.
    `fake_responder` makes `--fake` previews useful. `reference_date` pins `ctx.today`.
-9. **Register** the module in `lab/src/lab/lessons/__init__.py` under `REGISTRY`. A test
+   `pctx.prompts` is the PromptRegistry (Langfuse live, in-memory offline); `pctx.converter`
+   reads the conversion cache when the lesson declares `documents`.
+10. **Register** the module in `lab/src/lab/lessons/__init__.py` under `REGISTRY`. A test
    checks that `REGISTRY` stays a subset of the catalog.
-10. **Preview offline.** Run `lab run <id> --fake`, then `lab export <id>` (placeholder numbers;
+11. **Preview offline.** Run `lab run <id> --fake`, then `lab export <id>` (placeholder numbers;
     never commit them as final), then `make contract-check`.
-11. **Go live.** Run `lab doctor --probe`, then `lab estimate <id>` (outside the surcharge
+12. **Go live.** Run `lab doctor --probe`, then `lab estimate <id>` (outside the surcharge
     windows), then `lab run <id>`,
     `lab report <id>` and `lab export <id>`. Commit the lesson JSON together with the
     `lab/spend.jsonl` lines. When the numbers are final, run `lab publish <id>`.

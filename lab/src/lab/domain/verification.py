@@ -1,4 +1,4 @@
-"""Export checks E1-E12 (spec §6.4). Pure: they read results, never the filesystem."""
+"""Export checks E1-E13 (spec §6.4). Pure: they read results, never the filesystem."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from lab.domain import issues as codes
 from lab.domain.cost import missing_prices
 from lab.domain.gateway import NO_EXPECTATIONS, GatewayExpectations, cache_namespace
 from lab.domain.issues import LabIssue
-from lab.domain.types import LessonResults, PricingTable, RunManifest, SampleRecord
+from lab.domain.types import LessonResults, PricingTable, RunManifest, SampleRecord, ScoreValue
 
 
 @dataclass(frozen=True)
@@ -199,6 +199,36 @@ def pricing_issues(
         LabIssue(
             codes.PRICING_MISSING,
             f"no price in pricing.toml for: {', '.join(missing)}",
+            variant_id,
+        )
+    ]
+
+
+def enrichment_issues(
+    variant_id: str,
+    *,
+    required: bool,
+    enrichment: Mapping[str, Mapping[str, ScoreValue]] | None,
+    records: Sequence[SampleRecord],
+) -> list[LabIssue]:
+    """E13: a listed enrichment variant must have scores for every cached ok sample."""
+    if not required:
+        return []
+    if enrichment is None:
+        return [
+            LabIssue(
+                codes.ENRICHMENT_MISSING,
+                "no enrichment for the cached records; run `lab enrich` (or `lab run`)",
+                variant_id,
+            )
+        ]
+    missing = [r.sample_id for r in records if r.status == "ok" and r.sample_id not in enrichment]
+    if not missing:
+        return []
+    return [
+        LabIssue(
+            codes.ENRICHMENT_MISSING,
+            f"enrichment missing for {len(missing)} sample(s), e.g. {missing[0]}; run `lab enrich`",
             variant_id,
         )
     ]

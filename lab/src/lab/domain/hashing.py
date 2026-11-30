@@ -13,7 +13,13 @@ from lab.domain.types import ChatRequest, RunConfig
 
 # Fields added after the first runs were cached. Left out of the hash while they hold their
 # default, so adding a field never invalidates caches or cassettes that do not use it.
-ADDITIVE_CONFIG_FIELDS: tuple[str, ...] = ("alias_extras", "gateway", "strata")
+ADDITIVE_CONFIG_FIELDS: tuple[str, ...] = (
+    "alias_extras",
+    "gateway",
+    "strata",
+    "tracing",
+    "enrichment_version",
+)
 ADDITIVE_REQUEST_FIELDS: tuple[str, ...] = ("proxy",)
 
 

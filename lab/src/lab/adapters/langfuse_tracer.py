@@ -19,7 +19,12 @@ log = logging.getLogger(__name__)
 
 
 class NoopSpan:
-    trace_id: str | None = None
+    """Span stand-in. With a `trace_id` and `sampled=False`, `traceparent` carries flags `00`
+    so the gateway can honour the sampled bit (EXT-15)."""
+
+    def __init__(self, trace_id: str | None = None, *, sampled: bool = False) -> None:
+        self.trace_id = trace_id
+        self._sampled = sampled
 
     def span(
         self, name: str, metadata: Mapping[str, JSON] | None = None
@@ -27,7 +32,10 @@ class NoopSpan:
         return nullcontext(self)
 
     def traceparent(self) -> str | None:
-        return None
+        if self.trace_id is None:
+            return None
+        flags = "01" if self._sampled else "00"
+        return f"00-{self.trace_id}-{'0' * 16}-{flags}"
 
     def update(self, *, output: JSON = None, metadata: Mapping[str, JSON] | None = None) -> None:
         return None
@@ -40,7 +48,17 @@ class NoopSpan:
 
 
 class NoopTracer:
-    def sample_span(self, **kwargs: Any) -> AbstractContextManager[NoopSpan]:
+    def sample_span(
+        self,
+        **kwargs: Any,
+    ) -> AbstractContextManager[NoopSpan]:
+        # Honour an explicit decision from the runner (EXT-15).
+        trace_id = kwargs.get("trace_id")
+        traced = kwargs.get("traced", True)
+        if not traced:
+            return nullcontext(NoopSpan(trace_id if isinstance(trace_id, str) else None))
+        if isinstance(trace_id, str):
+            return nullcontext(NoopSpan(trace_id, sampled=True))
         return nullcontext(NoopSpan())
 
     def flush(self) -> None:
@@ -100,24 +118,28 @@ class LangfuseSpanHandle:
         ttft_ms: float | None,
         input: JSON,
         output: JSON,
+        prompt: Any = None,
     ) -> None:
         def emit() -> None:
             start = dt.datetime.now(dt.UTC) - dt.timedelta(milliseconds=latency_ms)
             first = start + dt.timedelta(milliseconds=ttft_ms) if ttft_ms is not None else None
-            gen = self._obs.start_observation(
-                name=name,
-                as_type="generation",
-                model=model,
-                input=input,
-                output=output,
-                completion_start_time=first,
-                usage_details={
+            kwargs: dict[str, Any] = {
+                "name": name,
+                "as_type": "generation",
+                "model": model,
+                "input": input,
+                "output": output,
+                "completion_start_time": first,
+                "usage_details": {
                     "input": usage.prompt_tokens,
                     "output": usage.completion_tokens,
                     "cached_input": usage.cached_prompt_tokens,
                 },
-                cost_details={"total": cost_usd} if cost_usd is not None else None,
-            )
+                "cost_details": {"total": cost_usd} if cost_usd is not None else None,
+            }
+            if prompt is not None:
+                kwargs["prompt"] = prompt
+            gen = self._obs.start_observation(**kwargs)
             gen.end()
 
         self._tracer.guard(emit)
@@ -153,11 +175,16 @@ class LangfuseTracer:
         mode: str,
         trace_seed: str,
         metadata: Mapping[str, JSON],
+        trace_id: str | None = None,
+        traced: bool = True,
     ) -> Iterator[LangfuseSpanHandle | NoopSpan]:
         from langfuse import Langfuse, propagate_attributes
 
+        if not traced:
+            yield NoopSpan(trace_id)
+            return
         try:
-            trace_id = Langfuse.create_trace_id(seed=trace_seed)
+            tid = trace_id or Langfuse.create_trace_id(seed=trace_seed)
             attrs = propagate_attributes(
                 session_id=f"{lesson}:{variant}:{run_id}",
                 tags=[f"lesson:{lesson}", f"variant:{variant}", f"run:{run_id}", f"mode:{mode}"],
@@ -166,14 +193,14 @@ class LangfuseTracer:
             )
             attrs.__enter__()
             cm = self._client.start_as_current_observation(
-                trace_context={"trace_id": trace_id},
+                trace_context={"trace_id": tid},
                 name=f"{lesson}/{variant}",
                 metadata={"sample_id": sample_id},
             )
             obs = cm.__enter__()
         except Exception as exc:
             self.failed(exc)
-            yield NoopSpan()
+            yield NoopSpan(trace_id, sampled=True)
             return
         try:
             yield LangfuseSpanHandle(self, obs)

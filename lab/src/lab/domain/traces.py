@@ -9,8 +9,11 @@ from lab.domain.types import SampleRecord
 
 
 def representative_sample(records: Sequence[SampleRecord]) -> SampleRecord | None:
-    """The ok sample whose wall time is closest to the p50; ties go to the earlier sample."""
-    ok = [r for r in records if r.status == "ok"]
+    """The ok traced sample whose wall time is closest to the p50; ties go to the earlier sample.
+    Export picks trace links only from traced samples (EXT-15)."""
+    ok = [r for r in records if r.status == "ok" and r.traced]
+    if not ok:
+        ok = [r for r in records if r.status == "ok"]
     p50 = stats.percentile([r.wall_ms for r in ok], 50)
     if p50 is None:
         return None

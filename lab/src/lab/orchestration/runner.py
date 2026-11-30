@@ -323,6 +323,7 @@ async def run_lesson(
         except ProviderQuotaExhausted as exc:
             outcome = _Outcome("aborted", str(exc))
         deps.tracer.flush()
+        await _enrich(lesson, works, deps)
 
         for w in works:
             done = deps.store.cached_sample_ids(w.plan.key)
@@ -448,6 +449,9 @@ async def _lifespan(
 def prepare_context(
     lesson: LessonModule[Any, Any, Any], roles: dict[str, str], metering: Metering, deps: Deps
 ) -> PrepareContext:
+    from lab.adapters.converters import CachedConverter, DoclingServeConverter, PypdfTextExtractor
+    from lab.adapters.settings import Env
+
     embedder = (
         MeteredEmbedder(deps.embeddings, metering, None, roles, kind="prepare")
         if deps.embeddings is not None and "embedder" in roles
@@ -458,11 +462,22 @@ def prepare_context(
         if deps.reranker is not None and "reranker" in roles
         else None
     )
+    converter: CachedConverter | None = None
+    if lesson.documents is not None:
+        env = Env()
+        converters: dict[str, Any] = {"pypdf": PypdfTextExtractor()}
+        converters["docling"] = DoclingServeConverter(env.docling_url) if env.docling_url else None
+        converter = CachedConverter(
+            deps.store.conversions_dir()
+            if hasattr(deps.store, "conversions_dir")
+            else deps.store.artifacts_dir(lesson.id, "conversions"),
+            converters,
+            lesson_id=lesson.id,
+        )
     return PrepareContext(
         llm=MeteredGateway(deps.gateway, metering, None, kind="prepare"),
         embedder=embedder,
         vector_store=deps.vector_store,
-        keyword_index=deps.keyword_index,
         artifacts=ArtifactCache(
             deps.store.artifacts_dir(
                 lesson.id, f"{lesson.prepare_version}-{lesson.dataset.info.revision}"
@@ -473,6 +488,9 @@ def prepare_context(
         files=deps.fetcher,
         reranker=reranker,
         postgres_url=deps.postgres_url if deps.mode == "live" else None,
+        prompts=deps.prompts,
+        converter=converter,
+        _keyword_index=deps.keyword_index,
     )
 
 
@@ -580,15 +598,23 @@ async def _run_item(
     deps: Deps,
     resources: Any,
 ) -> SampleRecord | None:
+    from lab.domain.tracing import should_trace
+    from lab.lesson_api import tracing_of
+
     plan = w.plan
+    trace_seed = f"{plan.key.config_hash}:{sample.id}"
+    policy = tracing_of(plan.variant)
+    decided_id, traced = should_trace(policy, trace_seed)
     with deps.tracer.sample_span(
         lesson=lesson.id,
         variant=plan.variant.id,
         run_id=plan.key.config_hash,
         sample_id=sample.id,
         mode=deps.mode,
-        trace_seed=f"{plan.key.config_hash}:{sample.id}",
+        trace_seed=trace_seed,
         metadata={"stratum": sample.stratum},
+        trace_id=decided_id,
+        traced=traced,
     ) as span:
         GATEWAY_SESSION.set(sample_session(lesson.id, plan.key.config_hash, sample.id))
         CALL_SCOPE.set(
@@ -624,6 +650,7 @@ async def _run_item(
             clock=deps.clock,
             expectations=plan.expectations,
             config_hash=plan.key.config_hash,
+            prompts=deps.prompts,
         )
         status: Any = "ok"
         output: Any = None
@@ -668,7 +695,8 @@ async def _run_item(
             wall_ms=round(max(wall, 0.0), 3),
             excluded_ms=round(recorder.excluded_ms, 3),
             error=error,
-            trace_id=span.trace_id,
+            trace_id=span.trace_id if traced else decided_id,
+            traced=traced,
             stages=recorder.stages,
         )
     _ledger(metering.budget, recorder, plan)
@@ -683,3 +711,58 @@ def _ledger(budget: BudgetTracker, recorder: SampleRecorder, plan: VariantPlan) 
         config_hash=plan.key.config_hash,
         costs=recorder.costs,
     )
+
+
+async def _enrich(lesson: LessonModule[Any, Any, Any], works: list[_Work], deps: Deps) -> None:
+    """Run the lesson's enrichment hook for listed variants (EXT-16)."""
+    enrichment = lesson.enrichment
+    if enrichment is None or deps.traces is None:
+        return
+    from lab.domain.config import ConfigError
+
+    for w in works:
+        if w.plan.variant.id not in enrichment.variants:
+            continue
+        stored = deps.store.load(w.plan.key)
+        if stored is None:
+            continue
+        _, records = stored
+        scored = await enrichment.run(deps.traces, records)
+        collisions = {
+            key
+            for record in records
+            for key in scored.get(record.sample_id, {})
+            if key in record.scores
+        }
+        if collisions:
+            raise ConfigError(
+                f"enrichment keys collide with score keys on {w.plan.variant.id}:"
+                f" {', '.join(sorted(collisions))}"
+            )
+        deps.store.write_enrichment(w.plan.key, enrichment.version, scored)
+
+
+async def enrich_lesson(
+    lesson: LessonModule[Any, Any, Any],
+    deps: Deps,
+    *,
+    variants: Sequence[str] | None = None,
+) -> None:
+    """`lab enrich`: re-run enrichment for cached records (ingestion can lag)."""
+    from lab.domain.config import ConfigError
+
+    enrichment = lesson.enrichment
+    if enrichment is None:
+        raise ConfigError(f"lesson '{lesson.id}' has no enrichment hook")
+    if deps.traces is None:
+        raise ConfigError("no TraceReader configured (need Langfuse credentials or a fake)")
+    plans = plan_variants(lesson, deps, variant_ids=list(variants) if variants else None)
+    for plan in plans:
+        if plan.variant.id not in enrichment.variants:
+            continue
+        stored = deps.store.load(plan.key)
+        if stored is None:
+            continue
+        _, records = stored
+        scored = await enrichment.run(deps.traces, records)
+        deps.store.write_enrichment(plan.key, enrichment.version, scored)

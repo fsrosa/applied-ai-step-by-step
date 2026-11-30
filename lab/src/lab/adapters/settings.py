@@ -42,6 +42,8 @@ class Env(BaseSettings):
     lab_max_usd: float | None = None
     lab_total_max_usd: float | None = None
     lab_max_tokens: int | None = None
+    docling_url: str | None = None
+    lab_tracing_generations: str | None = None  # "gateway" | "lab"; overrides lab.toml
 
     @model_validator(mode="after")
     def _caps_are_consistent(self) -> Env:
@@ -94,6 +96,10 @@ def load_lab(path: Path, env: Env) -> LabConfig:
         updates["total_max_usd"] = min(env.lab_total_max_usd, config.total_max_usd)
     if env.lab_max_tokens is not None:
         updates["max_tokens"] = env.lab_max_tokens
+    if env.lab_tracing_generations in ("gateway", "lab"):
+        updates["tracing"] = config.tracing.model_copy(
+            update={"generations": env.lab_tracing_generations}
+        )
     config = config.model_copy(update=updates)
     if config.max_usd > config.total_max_usd:
         raise ValueError(

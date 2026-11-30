@@ -21,6 +21,7 @@ from lab.domain.verification import (
     HealthThresholds,
     check_claims,
     commit_issues,
+    enrichment_issues,
     gateway_issues,
     pricing_issues,
     run_health_issues,
@@ -65,6 +66,7 @@ def load_results(
         transport_error_rate=deps.lab.transport_error_abort,
         min_samples_for_rate=deps.lab.min_samples_for_abort,
     )
+    enrichment = lesson.enrichment
     for plan in plans:
         stored = deps.store.load(plan.key)
         manifest, records = stored if stored else (None, [])
@@ -76,6 +78,30 @@ def load_results(
         selected = sorted(
             (r for r in records if r.sample_id in order), key=lambda r: order[r.sample_id]
         )
+        needs_enrichment = enrichment is not None and plan.variant.id in enrichment.variants
+        enrich_scores = (
+            deps.store.load_enrichment(plan.key, enrichment.version)
+            if needs_enrichment and enrichment is not None
+            else None
+        )
+        found += enrichment_issues(
+            plan.variant.id,
+            required=needs_enrichment,
+            enrichment=enrich_scores,
+            records=selected,
+        )
+        if enrich_scores:
+            selected = [
+                r.model_copy(
+                    update={
+                        "scores": {
+                            **r.scores,
+                            **dict(enrich_scores.get(r.sample_id, {})),
+                        }
+                    }
+                )
+                for r in selected
+            ]
         found += staleness_issues(plan.variant.id, manifest, plan.digest, allow=opts.allow_stale)
         found += run_health_issues(plan.variant.id, selected, thresholds)
         found += gateway_issues(plan.variant.id, manifest, selected, plan.expectations)
@@ -98,9 +124,15 @@ def load_results(
         variants[s.id] = _result(lesson, deps, s.id, parent.manifest, records)
     manifests = [m for _, m, _ in loaded.values()]
     datasets = _datasets(lesson, measured)
+    converter_engines = _converter_engines(measured)
     provenance = build_provenance(
         manifests,
-        models_used([r for _, _, rs in loaded.values() for r in rs], manifests, lesson.roles),
+        models_used(
+            [r for _, _, rs in loaded.values() for r in rs],
+            manifests,
+            lesson.roles,
+            converter_engines=converter_engines,
+        ),
         datasets,
         [
             *_notes(lesson, measured, deps, opts, found),
@@ -146,6 +178,23 @@ def _result(
         manifest=manifest,
         records=records,
     )
+
+
+def _converter_engines(variants: dict[str, VariantResult]) -> list[str]:
+    """Distinct converter engines the variants recorded (EXT-14 provenance)."""
+    engines: set[str] = set()
+    for v in variants.values():
+        for r in v.records:
+            out = r.output
+            if not isinstance(out, dict):
+                continue
+            eng = out.get("engine") or out.get("converter_engine")
+            if isinstance(eng, str):
+                engines.add(eng)
+            listed = out.get("engines")
+            if isinstance(listed, list):
+                engines.update(e for e in listed if isinstance(e, str))
+    return sorted(engines)
 
 
 def _datasets(

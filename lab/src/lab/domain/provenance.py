@@ -34,9 +34,12 @@ def models_used(
     records: Iterable[SampleRecord],
     manifests: Sequence[RunManifest],
     lesson_roles: Collection[str],
+    *,
+    converter_engines: Collection[str] = (),
 ) -> list[ModelRef]:
     """One `ModelRef` per (role, upstream model) that served a measured call, sorted by role.
-    Lesson roles with no measured call (e.g. used only in `prepare`) come from the run config."""
+    Lesson roles with no measured call (e.g. used only in `prepare`) come from the run config.
+    Converter engines (EXT-14) appear as `role="converter"`."""
     pairs = {
         (c.role, c.upstream_model) for r in records for c in r.calls if c.role not in OVERHEAD_ROLES
     }
@@ -47,6 +50,8 @@ def models_used(
             if role in seen_roles or alias is None or alias not in m.config.upstreams:
                 continue
             pairs.add((role, m.config.upstreams[alias]))
+    for engine in converter_engines:
+        pairs.add(("converter", engine))
     return [ModelRef(role=role, name=name) for role, name in sorted(pairs)]
 
 

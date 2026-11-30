@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from lab.adapters.fake_gateway import FakeReranker, HashEmbedder
@@ -18,8 +19,10 @@ from lab.lesson_api import (
     LessonModule,
     Variant,
     expectations_of,
+    lesson_source_files,
     source_digest,
     strata_of,
+    tracing_of,
 )
 from lab.ports import (
     ChatGateway,
@@ -28,12 +31,14 @@ from lab.ports import (
     EmbeddingBackend,
     GitInfo,
     KeywordIndex,
+    PromptRegistry,
     QuotaProbe,
     RerankBackend,
     ResultStore,
     SpendLedger,
     TokenCounter,
     Tracer,
+    TraceReader,
     VectorStore,
     VectorStoreFactory,
 )
@@ -49,10 +54,12 @@ def _memory_store(name: str, dim: int, *, exact: bool = False) -> VectorStore:
     return InMemoryVectorStore(dim)
 
 
-def _bm25() -> KeywordIndex:
+def _bm25(
+    *, k1: float = 1.5, b: float = 0.75, tokenizer: Callable[[str], list[str]] | None = None
+) -> KeywordIndex:
     from lab.adapters.bm25_index import Bm25Index
 
-    return Bm25Index()
+    return Bm25Index(k1=k1, b=b, tokenizer=tokenizer)
 
 
 @dataclass
@@ -72,7 +79,7 @@ class Deps:
     reranker: RerankBackend | None = None
     tracer: Tracer = field(default_factory=NoopTracer)
     vector_store: VectorStoreFactory = _memory_store
-    keyword_index: Callable[[], KeywordIndex] = _bm25
+    keyword_index: Callable[..., KeywordIndex] = _bm25
     run_lock: Callable[[], AbstractContextManager[None]] = nullcontext
     # live mode: alias -> upstream id as the gateway reports it (already normalised)
     resolve_upstreams: Callable[[set[str]], Awaitable[dict[str, str]]] | None = None
@@ -82,6 +89,9 @@ class Deps:
     quota: QuotaProbe | None = None
     # live mode: the lab Postgres (`PGVECTOR_URL`); None in fake and replay
     postgres_url: str | None = None
+    prompts: PromptRegistry | None = None
+    traces: TraceReader | None = None
+    repo_root: Path | None = None  # for source_paths resolution
 
     @staticmethod
     def fakes(upstreams: dict[str, str]) -> tuple[HashEmbedder, FakeReranker]:
@@ -123,18 +133,26 @@ def plan_variants(
     unknown = sorted(set(wanted) - {v.id for v in lesson.variants})
     if unknown:
         raise ConfigError(f"unknown variant(s) for {lesson.id}: {', '.join(unknown)}")
+    extra_files = lesson_source_files(lesson, repo_root=deps.repo_root)
+    enrichment = lesson.enrichment
     plans: list[VariantPlan] = []
     for variant in lesson.variants:
         if variant.id not in wanted:
             continue
         expectations = expectations_of(variant, deps.models.gateway_demo.aliases)
         strata = strata_of(variant)
+        tracing = tracing_of(variant)
         try:
             variant_upstreams = upstreams | deps.models.expected_upstreams(
                 set(expectations.fallback_to)
             )
         except KeyError as exc:
             raise ConfigError(f"{variant.id} fallback_to: {exc}") from exc
+        enrichment_version = (
+            enrichment.version
+            if enrichment is not None and variant.id in enrichment.variants
+            else None
+        )
         config = RunConfig(
             lesson_id=lesson.id,
             variant_id=variant.id,
@@ -155,6 +173,8 @@ def plan_variants(
             alias_extras=deps.models.alias_extras(set(roles.values())),
             gateway=expectations.config(),
             strata=sorted(strata) if strata is not None else None,
+            tracing=tracing.config(),
+            enrichment_version=enrichment_version,
         )
         h = config_hash(config)
         plans.append(
@@ -162,7 +182,7 @@ def plan_variants(
                 variant=variant,
                 config=config,
                 key=RunKey(lesson_id=lesson.id, variant_id=variant.id, config_hash=h),
-                digest=source_digest(variant),
+                digest=source_digest(variant, extra_files=extra_files),
                 expectations=expectations,
                 strata=strata,
             )

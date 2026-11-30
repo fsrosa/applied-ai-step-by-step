@@ -198,6 +198,9 @@ class SampleRecord(Record):
     excluded_ms: float = 0.0
     error: str | None = None
     trace_id: str | None = None
+    # True when a real span was opened (EXT-15). Unsampled samples keep their deterministic
+    # `trace_id` for orphan gateway lookups; `mode == "off"` leaves both unset.
+    traced: bool = False
     # `ctx.stage` and tool durations in ms, one entry per occurrence, rate-limit waits excluded.
     stages: dict[str, list[float]] = Field(default_factory=dict)
 
@@ -226,6 +229,8 @@ class RunConfig(Record):
     alias_extras: dict[str, dict[str, JSON]] = Field(default_factory=dict)
     gateway: dict[str, JSON] = Field(default_factory=dict)  # non-default GatewayExpectations
     strata: list[str] | None = None  # the variant runs only these strata
+    tracing: dict[str, JSON] = Field(default_factory=dict)  # non-default TracingPolicy
+    enrichment_version: str | None = None  # EXT-16; None when the lesson has no enrichment
 
 
 class RunManifest(Record):

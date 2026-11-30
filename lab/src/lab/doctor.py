@@ -241,6 +241,16 @@ async def _services(s: Settings, http: httpx.AsyncClient, r: DoctorReport) -> No
         resp = await _get(http, f"{s.env.tei_rerank_url.rstrip('/')}/health")
         ok = not isinstance(resp, str) and resp.status_code < 400
         r.add("tei", "ok" if ok else "fail", "TEI reachable" if ok else "TEI unreachable")
+    if not s.env.docling_url:
+        r.add("docling.health", "skip", "DOCLING_URL not set (make ocr-up for lessons 3 and 9)")
+    else:
+        resp = await _get(http, f"{s.env.docling_url.rstrip('/')}/health")
+        ok = not isinstance(resp, str) and resp.status_code < 400
+        r.add(
+            "docling.health",
+            "ok" if ok else "fail",
+            f"docling-serve at {s.env.docling_url}" if ok else "docling unreachable; make ocr-up",
+        )
 
 
 async def _opencode_usage(s: Settings, http: httpx.AsyncClient, r: DoctorReport) -> None:

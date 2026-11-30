@@ -20,7 +20,9 @@ from pydantic import BaseModel
 
 from lab.domain.aggregate import AggregationContext, MetricSpec
 from lab.domain.config import ConfigError
+from lab.domain.conversion import ConvertOptions
 from lab.domain.gateway import NO_EXPECTATIONS, GatewayExpectations
+from lab.domain.tracing import DEFAULT_TRACING, TracingPolicy
 from lab.domain.types import (
     JSON,
     ChatRequest,
@@ -35,7 +37,7 @@ from lab.domain.types import (
     Usage,
 )
 from lab.orchestration.context import PrepareContext, RunContext
-from lab.ports import DatasetFetcher
+from lab.ports import DatasetFetcher, TraceReader
 
 __all__ = [
     "JSON",
@@ -46,6 +48,8 @@ __all__ = [
     "Claim",
     "DatasetInfo",
     "DatasetSource",
+    "DocumentRef",
+    "Enrichment",
     "FakeReply",
     "FnVariant",
     "GatewayExpectations",
@@ -63,9 +67,11 @@ __all__ = [
     "Slice",
     "ToolCall",
     "ToolSpec",
+    "TracingPolicy",
     "Usage",
     "Variant",
     "source_digest",
+    "tracing_of",
 ]
 
 type Scores = Mapping[str, ScoreValue]
@@ -150,6 +156,11 @@ def strata_of(variant: Variant[Any, Any, Any]) -> frozenset[str] | None:
     return frozenset(strata) if strata is not None else None
 
 
+def tracing_of(variant: Variant[Any, Any, Any]) -> TracingPolicy:
+    declared = getattr(variant, "tracing", None)
+    return declared if isinstance(declared, TracingPolicy) else DEFAULT_TRACING
+
+
 @dataclass(frozen=True)
 class CallEstimate:
     """Expected tokens of one call, for `lab estimate`."""
@@ -204,6 +215,7 @@ class FnVariant[S: Sample, O: BaseModel, R]:
     estimate_fn: Callable[[S], Sequence[CallEstimate]] | None = None
     gateway: GatewayExpectations = NO_EXPECTATIONS
     strata: frozenset[str] | None = None  # None: every stratum; else only samples in these
+    tracing: TracingPolicy = field(default_factory=TracingPolicy)
 
     async def run(self, sample: S, ctx: RunContext, resources: R) -> O:
         return await self.fn(sample, ctx, resources)
@@ -215,12 +227,47 @@ class FnVariant[S: Sample, O: BaseModel, R]:
         return inspect.getsource(self.fn)
 
 
-def source_digest(variant: Variant[Any, Any, Any]) -> str:
+def source_digest(variant: Variant[Any, Any, Any], *, extra_files: Sequence[Path] = ()) -> str:
+    """Hash of the variant function plus optional lesson package / listed source files."""
+    digest = hashlib.sha256()
     try:
         text = variant.source()
     except (OSError, TypeError):
         text = f"{type(variant).__module__}.{type(variant).__qualname__}:{variant.id}"
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    digest.update(text.encode())
+    for path in sorted(extra_files, key=lambda p: p.as_posix()):
+        if path.is_file():
+            digest.update(b"\0file:")
+            digest.update(path.as_posix().encode())
+            digest.update(path.read_bytes())
+        elif path.is_dir():
+            for file in sorted(path.rglob("*")):
+                if not file.is_file() or "__pycache__" in file.parts or file.suffix == ".pyc":
+                    continue
+                digest.update(b"\0file:")
+                digest.update(file.relative_to(path).as_posix().encode())
+                digest.update(file.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class DocumentRef:
+    """One document a lesson converts offline via `lab convert` (EXT-14)."""
+
+    id: str
+    info: DatasetInfo
+    filename: str
+    options: tuple[ConvertOptions, ...] = (ConvertOptions(),)
+
+
+@dataclass(frozen=True)
+class Enrichment:
+    """Post-run scores from a TraceReader (EXT-16). Part of RunConfig via `version`."""
+
+    version: str
+    variants: frozenset[str]
+    run: Callable[[TraceReader, Sequence[SampleRecord]], Awaitable[Mapping[str, Scores]]]
+    timeout_s: float = 120.0
 
 
 @dataclass(frozen=True)
@@ -272,6 +319,12 @@ class LessonModule[S: Sample, O: BaseModel, R]:
     # Offline previews (`lab run --fake`): plausible replies for the lesson's prompts.
     fake_responder: Callable[[ChatRequest], FakeReply | str] | None = None
     slices: Sequence[Slice] = ()
+    # Repo-relative files/dirs whose content is folded into every variant's source digest.
+    # The lesson package directory is always included; list only files outside it.
+    source_paths: Sequence[str] = ()
+    # Documents converted offline (`lab convert`); selection-independent.
+    documents: Callable[[DatasetFetcher], Awaitable[Sequence[DocumentRef]]] | None = None
+    enrichment: Enrichment | None = None
 
     def __post_init__(self) -> None:
         variant_ids = {v.id for v in self.variants}
@@ -304,6 +357,32 @@ class LessonModule[S: Sample, O: BaseModel, R]:
             if v.id == variant_id:
                 return v
         raise KeyError(f"lesson '{self.id}' has no variant '{variant_id}'")
+
+
+def lesson_source_files(
+    lesson: LessonModule[Any, Any, Any], *, repo_root: Path | None = None
+) -> list[Path]:
+    """Lesson package directory (always) plus `source_paths` (repo-relative when given)."""
+    files: list[Path] = []
+    package = _lesson_package_dir(lesson)
+    if package is not None:
+        files.append(package)
+    root = repo_root or Path.cwd()
+    for rel in lesson.source_paths:
+        files.append(root / rel)
+    return files
+
+
+def _lesson_package_dir(lesson: LessonModule[Any, Any, Any]) -> Path | None:
+    for variant in lesson.variants:
+        fn = getattr(variant, "fn", None)
+        if fn is None:
+            continue
+        module = inspect.getmodule(fn)
+        file = getattr(module, "__file__", None) if module is not None else None
+        if isinstance(file, str):
+            return Path(file).resolve().parent
+    return None
 
 
 def fixture_path(module_file: str, *parts: str) -> Path:

@@ -23,9 +23,11 @@ from lab.adapters.dataset_lock import TomlDatasetLock
 from lab.adapters.fake_gateway import FakeGateway, FakeReranker, HashEmbedder
 from lab.adapters.git import GitCli
 from lab.adapters.hf_dataset import DatasetSources
+from lab.adapters.langfuse_reader import FakeTraceReader, LangfuseTraceReader
 from lab.adapters.langfuse_tracer import LangfuseTracer, NoopTracer
 from lab.adapters.litellm_gateway import LiteLLMGateway, TeiReranker
 from lab.adapters.opencode_usage import OpenCodeUsage
+from lab.adapters.prompt_registry import InMemoryPromptRegistry, LangfusePromptRegistry
 from lab.adapters.replay_gateway import CassetteStore, RecordingGateway, ReplayGateway
 from lab.adapters.result_store import FsResultStore
 from lab.adapters.settings import Settings
@@ -80,6 +82,31 @@ def contract_io(s: Settings, o: Overrides) -> FsContractIO:
     return FsContractIO(o.lessons(s))
 
 
+def _prompts(s: Settings, mode: Mode) -> InMemoryPromptRegistry | LangfusePromptRegistry:
+    e = s.env
+    if mode == "live" and e.langfuse_configured:
+        return LangfusePromptRegistry(
+            public_key=e.langfuse_public_key,
+            secret_key=e.langfuse_secret_key,
+            base_url=e.langfuse_base_url or e.langfuse_host or "",
+        )
+    return InMemoryPromptRegistry()
+
+
+def _traces(s: Settings, mode: Mode) -> FakeTraceReader | LangfuseTraceReader | None:
+    e = s.env
+    if mode != "live":
+        return FakeTraceReader()
+    if e.langfuse_public_key and e.langfuse_secret_key and (e.langfuse_base_url or e.langfuse_host):
+        return LangfuseTraceReader(
+            public_key=e.langfuse_public_key,
+            secret_key=e.langfuse_secret_key,
+            base_url=e.langfuse_base_url or e.langfuse_host or "",
+            clock=SystemClock(),
+        )
+    return None
+
+
 def _base(s: Settings, o: Overrides, mode: Mode, **kw: Any) -> Deps:
     cache = o.cache(s)
     ledger = JsonlSpendLedger(o.ledger_path(s))
@@ -95,6 +122,9 @@ def _base(s: Settings, o: Overrides, mode: Mode, **kw: Any) -> Deps:
         run_lock=_lock(cache / "run.lock"),
         langfuse_public_url=s.env.langfuse_public_url,
         langfuse_project_id=s.env.langfuse_init_project_id,
+        prompts=kw.pop("prompts", _prompts(s, mode)),
+        traces=kw.pop("traces", _traces(s, mode)),
+        repo_root=s.paths.repo,
         **kw,
     )
 

@@ -21,6 +21,7 @@ from rich.table import Table
 from lab import wiring
 from lab.adapters.dataset_lock import TomlDatasetLock
 from lab.adapters.hf_dataset import DatasetSources
+from lab.adapters.result_store import FsResultStore
 from lab.adapters.settings import Settings, load_settings
 from lab.adapters.spend_ledger import JsonlSpendLedger, RunLockedError
 from lab.domain.budget import ledger_total
@@ -325,6 +326,59 @@ async def _live(lesson: Any, opts: RunOptions, s: Settings, record: bool) -> Run
         except httpx.HTTPError as exc:
             _fail(f"gateway: {exc} (see `lab doctor`)", 3)
     raise AssertionError("unreachable")
+
+
+@app.command()
+def convert(lesson_id: LessonArg) -> None:
+    """Convert every document a lesson lists, into the on-disk conversion cache (EXT-14)."""
+    from lab.adapters.converters import CachedConverter, DoclingServeConverter, PypdfTextExtractor
+    from lab.domain.conversion import ConversionMissing
+    from lab.orchestration.convert import convert_lesson
+
+    lesson = _lesson(lesson_id)
+    if lesson.documents is None:
+        _fail(f"{lesson.id} has no documents() hook")
+    s = state.settings()
+    cache = state.overrides.cache(s)
+    converters: dict[str, Any] = {"pypdf": PypdfTextExtractor()}
+    converters["docling"] = DoclingServeConverter(s.env.docling_url) if s.env.docling_url else None
+    cached = CachedConverter(
+        FsResultStore(cache).conversions_dir(), converters, lesson_id=lesson.id
+    )
+    deps = wiring.offline_deps(s, state.overrides)
+    try:
+        summary = asyncio.run(convert_lesson(lesson, deps.fetcher, cached))
+    except ConversionMissing as exc:
+        _fail(str(exc), 1)
+    except (ConfigError, ds.DatasetError) as exc:
+        _fail(str(exc), 1)
+    console.print(
+        f"converted {summary.converted} document(s), reused {summary.cached},"
+        f" total CPU {summary.elapsed_ms:.0f} ms"
+    )
+
+
+@app.command()
+def enrich(
+    lesson_id: LessonArg,
+    variant: VariantOpt = None,
+) -> None:
+    """Re-run post-run enrichment from Langfuse (EXT-16). Export never calls the network."""
+    from lab.orchestration.runner import enrich_lesson
+
+    lesson = _lesson(lesson_id)
+    if lesson.enrichment is None:
+        _fail(f"{lesson.id} has no enrichment hook")
+    s = state.settings()
+    if s.env.langfuse_configured:
+        deps = wiring.live_deps(s, state.overrides, lesson)
+    else:
+        deps = wiring.fake_deps(s, state.overrides, lesson)
+    try:
+        asyncio.run(enrich_lesson(lesson, deps, variants=variant))
+    except ConfigError as exc:
+        _fail(str(exc), 1)
+    console.print(f"enriched {lesson.id}")
 
 
 @app.command()

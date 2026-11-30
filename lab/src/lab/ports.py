@@ -26,9 +26,11 @@ from lab.domain.types import (
 )
 
 if TYPE_CHECKING:
+    from lab.adapters.prompt_registry import PromptRef
+    from lab.domain.conversion import Conversion, ConvertOptions
     from lab.domain.datasets import LockEntry, SourceMeta
     from lab.domain.opencode_go import GoUsage
-    from lab.lesson_api import DatasetInfo
+    from lab.lesson_api import DatasetInfo, Scores
 
 __all__ = [
     "CALL_SCOPE",
@@ -42,6 +44,7 @@ __all__ = [
     "DatasetFetcher",
     "DatasetLock",
     "DatasetSourceBackend",
+    "DocumentConverter",
     "EmbeddingBackend",
     "FatalGatewayError",
     "GatewayHttpError",
@@ -50,6 +53,7 @@ __all__ = [
     "KeywordDoc",
     "KeywordIndex",
     "ModelInfo",
+    "PromptRegistry",
     "ProviderQuotaExhausted",
     "QuotaProbe",
     "RerankBackend",
@@ -57,6 +61,7 @@ __all__ = [
     "SpanHandle",
     "SpendLedger",
     "TokenCounter",
+    "TraceReader",
     "Tracer",
     "TransportError",
     "VectorItem",
@@ -230,8 +235,16 @@ class Tracer(Protocol):
         mode: str,
         trace_seed: str,
         metadata: Mapping[str, JSON],
+        trace_id: str | None = None,
+        traced: bool = True,
     ) -> AbstractContextManager[SpanHandle]: ...
     def flush(self) -> None: ...
+
+
+class TraceReader(Protocol):
+    """Read observations back from the tracing backend after a run (EXT-16)."""
+
+    async def observations(self, trace_id: str) -> list[JSON]: ...
 
 
 class ResultStore(Protocol):
@@ -242,6 +255,8 @@ class ResultStore(Protocol):
     def reset(self, key: RunKey) -> None: ...
     def run_keys(self, lesson_id: str | None = None) -> list[RunKey]: ...
     def artifacts_dir(self, lesson_id: str, name: str) -> Path: ...
+    def write_enrichment(self, key: RunKey, version: str, scores: Mapping[str, Scores]) -> None: ...
+    def load_enrichment(self, key: RunKey, version: str) -> dict[str, Scores] | None: ...
 
 
 class SpendLedger(Protocol):
@@ -259,6 +274,24 @@ class Clock(Protocol):
 class GitInfo(Protocol):
     def head_commit(self) -> str | None: ...
     def is_dirty(self) -> bool: ...
+
+
+class DocumentConverter(Protocol):
+    """PDF bytes -> `Conversion`. `engine_id` names the cache directory, so it must change
+    whenever the engine's output can."""
+
+    @property
+    def engine_id(self) -> str: ...
+    async def convert(
+        self, data: bytes, *, filename: str, options: ConvertOptions
+    ) -> Conversion: ...
+
+
+class PromptRegistry(Protocol):
+    """Create or fetch versioned prompts (EXT-17). `ensure` is idempotent on text."""
+
+    async def ensure(self, name: str, text: str, *, labels: Sequence[str] = ()) -> PromptRef: ...
+    async def get(self, name: str, *, label: str) -> PromptRef: ...
 
 
 class DatasetFetcher(Protocol):

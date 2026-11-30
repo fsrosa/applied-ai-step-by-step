@@ -54,6 +54,7 @@ from lab.ports import (
     FatalGatewayError,
     GatewayHttpError,
     KeywordIndex,
+    PromptRegistry,
     RerankBackend,
     SpanHandle,
     SpendLedger,
@@ -63,6 +64,9 @@ from lab.ports import (
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
+
+    from lab.adapters.converters import CachedConverter
+    from lab.adapters.prompt_registry import PromptRef
 
 
 TOOL_STAGE = "tool"
@@ -602,6 +606,7 @@ class RunContext:
         clock: Clock,
         expectations: GatewayExpectations = NO_EXPECTATIONS,
         config_hash: str = "",
+        prompts: PromptRegistry | None = None,
     ) -> None:
         self.llm = llm
         self._embedder = embedder
@@ -617,6 +622,7 @@ class RunContext:
         self._clock = clock
         self._expectations = expectations
         self._config_hash = config_hash
+        self.prompts = prompts
 
     @asynccontextmanager
     async def stage(
@@ -686,11 +692,21 @@ class RunContext:
         extra: Mapping[str, JSON] | None = None,
         proxy: Mapping[str, JSON] | None = None,
         expect: bool = False,
+        prompt: PromptRef | None = None,
     ) -> ChatRequest:
         """`proxy`: LiteLLM features as top-level body keys (`cache`, `disable_fallbacks`,
         `guardrails`, `metadata`, `tags`). `expect=True`: the call is covered by the variant's
-        gateway expectations (lesson 8) and may go only to a `[gateway_demo]` alias."""
+        gateway expectations (lesson 8) and may go only to a `[gateway_demo]` alias.
+        `prompt`: link the generation to a PromptRegistry version (EXT-17)."""
         alias = self.model(role)
+        body = dict(proxy or {})
+        if prompt is not None:
+            raw_meta = body.get("metadata")
+            meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+            # LiteLLM langfuse_otel maps these onto the observation's prompt name/version.
+            meta.setdefault("existing_prompt_name", prompt.name)
+            meta.setdefault("existing_prompt_version", prompt.version)
+            body["metadata"] = meta
         return ChatRequest(
             role=role,
             alias=alias,
@@ -702,7 +718,7 @@ class RunContext:
             seed=self._defaults.seed if self.supports(role, "supports_seed") else None,
             max_tokens=max_tokens or self._defaults.max_tokens,
             extra=merge_extras(alias, self._models, extra),
-            proxy=self._proxy(alias, proxy, expect),
+            proxy=self._proxy(alias, body or None, expect),
             expect=expect,
         )
 
@@ -757,6 +773,14 @@ class ArtifactCache:
         return self.directory / name
 
 
+def _bm25_factory(
+    *, k1: float = 1.5, b: float = 0.75, tokenizer: Callable[[str], list[str]] | None = None
+) -> KeywordIndex:
+    from lab.adapters.bm25_index import Bm25Index
+
+    return Bm25Index(k1=k1, b=b, tokenizer=tokenizer)
+
+
 @dataclass
 class PrepareContext:
     """For one-off setup: indexing a corpus, embedding a tool catalog. Calls are metered under
@@ -769,10 +793,21 @@ class PrepareContext:
     llm: MeteredGateway
     embedder: MeteredEmbedder | None
     vector_store: VectorStoreFactory  # (name, dim, *, exact=False); in-memory stores are exact
-    keyword_index: Callable[[], KeywordIndex]
     artifacts: ArtifactCache
     roles: Mapping[str, str]
     clock: Clock
     files: DatasetFetcher  # verified, cached files of the lesson's locked datasets
     reranker: MeteredReranker | None = None  # role `reranker`, spend kind `prepare`
     postgres_url: str | None = None  # the lab Postgres in live mode; None in fake and replay
+    prompts: PromptRegistry | None = None
+    converter: CachedConverter | None = None
+    _keyword_index: Callable[..., KeywordIndex] = field(repr=False, default=_bm25_factory)
+
+    def keyword_index(
+        self,
+        *,
+        k1: float = 1.5,
+        b: float = 0.75,
+        tokenizer: Callable[[str], list[str]] | None = None,
+    ) -> KeywordIndex:
+        return self._keyword_index(k1=k1, b=b, tokenizer=tokenizer)
