@@ -65,6 +65,7 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
   - `chat-small-backup` = `google/gemini-3.1-flash-lite` via OpenRouter (replaces `glm-5.3-flash`). Lesson 8's fallback becomes a real cross-provider fallback (OpenCode → OpenRouter/Gemini) in addition to the deliberately broken primary.
   - `chat-alt` = `google/gemini-3.1-flash-lite` via OpenRouter, a different model family for comparisons in any lesson that wants one.
   - Cost metric uses OpenRouter list prices (from `https://openrouter.ai/api/v1/models`), regardless of BYOK billing; prose says so.
+  - Verified live 2026-11-30: key works; `provider: {only: ["google-ai-studio"], allow_fallbacks: false}` + `reasoning: {effort: "none"}` returns from "Google AI Studio" with `is_byok: true`, 0 reasoning tokens; strict `json_schema` and tool calls work. Google AI Studio returns intermittent **503 "high demand"** (1 of 4 calls): the lab's transport retry must handle it, and lesson 8 may use these real 503s as evidence.
   - `gemini-4-hydrogen` is not used (US$ 1.50/7.50 per 1M, mid-tier).
 - **Trace links:** `trace_url` stays null until a public Langfuse exists.
 - **Docker Desktop memory:** must be ≥ 10 GiB before running the full stack (user action).
