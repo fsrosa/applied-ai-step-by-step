@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from lesson_contract import issues as codes
 from lesson_contract.issues import Issue
+from lesson_contract.markdown import parse_inline
 from lesson_contract.models import Catalog, Lesson, Scene, Step
 
 MAX_CODE_LINES = 40
@@ -311,9 +312,10 @@ def _markdown_fields(lesson: Lesson) -> Iterable[tuple[str, str]]:
 def _raw_html_issues(lesson: Lesson) -> list[Issue]:
     found: list[Issue] = []
     for path, text in _markdown_fields(lesson):
-        match = _RAW_HTML.search(text)
+        prose = [token.text for token in parse_inline(text) if token.type != "code"]
+        match = next((m for m in map(_RAW_HTML.search, prose) if m), None)
         if match:
-            snippet = text[match.start() : match.start() + 12]
+            snippet = match.string[match.start() : match.start() + 12]
             found.append(
                 Issue(
                     codes.RAW_HTML,

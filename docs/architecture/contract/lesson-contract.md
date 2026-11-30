@@ -180,7 +180,11 @@ Catalog: `Catalog { schema_version, tracks: Track[] }`, `Track { id, title, summ
 
 Key conventions:
 - Ids match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`, at most 64 characters. JSON keys are `snake_case` in Python and TypeScript.
-- `body`, `callout.text`, `in_production` and `goals[].text` accept restricted inline Markdown (`` `code` ``, `**bold**`, `*em*`, `[text](https://…)`); raw HTML is rejected.
+- `body`, `callout.text`, `in_production` and `goals[].text` accept restricted inline Markdown (`` `code` ``, `**bold**`, `*em*`, `[text](https://…)`); raw HTML is rejected. Grammar (full text in `.planning/lesson-contract/spec.md` §2.7; reference tokenizer `lesson_contract.markdown.parse_inline`, golden set `contract/fixtures/markdown-vectors.json` shared with the site):
+  - The output is a flat token list `text | code | strong | em | link`; nothing nests, and markers inside strong, em or link text are literal.
+  - `\` escapes `` \ ` * [ ] ( ) ``. Code span content is verbatim.
+  - `**`/`*` open only before non-whitespace and close at the first marker preceded by non-whitespace. Links need an `https://` target without whitespace.
+  - Anything unmatched stays literal text.
 - Metric values are ≥ 0; `percent` is stored as a fraction 0..1, `duration_ms` in milliseconds, `usd` in dollars. `null` = not measured at this step.
 - Grid: entities occupy one cell `(col, row)`, zero-based from the top-left, within `layout`. One entity per cell per step.
 - Canonical form: `model_dump_json(indent=2)` plus a trailing newline, with each step's metric keys in declared metric order. `canonical_json` produces it for any contract model, the catalog included.
@@ -203,7 +207,7 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 | `flow_unknown_entity` / `flow_no_link` | Every flow hop visits existing entities joined by a link (either direction). |
 | `entity_out_of_bounds` / `entity_cell_collision` | Entities sit inside the grid, one per cell. |
 | `group_unknown_member` / `group_overlap` | Group members exist; an entity is in at most one group. |
-| `raw_html` | No `<tag`, `</tag` or `<!` in Markdown fields (`p95 < 2 s` is fine). |
+| `raw_html` | No `<tag`, `</tag` or `<!` in the non-code tokens of Markdown fields (`p95 < 2 s` and `` `List<int>` `` are fine). |
 | `missing_in_production` | At least one step has "In production" text. |
 | `entity_kind_changed` | An entity id keeps its kind across steps. |
 | `metric_value_invalid` / `metric_unit_invalid` | Values ≥ 0, percents ≤ 1; no unit on `percent`, `duration_ms`, `usd`. |

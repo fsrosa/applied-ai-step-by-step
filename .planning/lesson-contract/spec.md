@@ -35,7 +35,7 @@ Conventions for every model:
 - JSON keys are `snake_case` (same in Python and TS; no aliasing).
 - Optional blocks are `X | None` (serialized as `null`, never omitted). Optional lists default to `[]`. Exported files therefore always contain every key, and the generated TS types have no `?:` fields; the site never handles `undefined`.
 - Ids (lesson, step, metric, entity, link, flow, group, track) match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`, max 64 chars.
-- Text fields: `body`, `callout.text`, `in_production`, `goals[].text` accept **restricted inline Markdown**: `` `code` ``, `**bold**`, `*em*`, `[text](https://…)`. Raw HTML is rejected (rule L14). All other strings are plain text.
+- Text fields: `body`, `callout.text`, `in_production`, `goals[].text` accept **restricted inline Markdown**: `` `code` ``, `**bold**`, `*em*`, `[text](https://…)`, with the exact grammar in §2.7. Raw HTML is rejected (rule L14). All other strings are plain text.
 
 ### 2.1 Lesson (`lessons/<id>.json`)
 
@@ -158,6 +158,21 @@ Track        { id, title ≤ 40, summary: str | None, lessons: list[CatalogEntry
 CatalogEntry { id (lesson id), title, summary: str | None (≤ 240), status: ready | coming_soon }
 ```
 `summary` is one plain sentence for catalog cards (not Markdown), so `coming_soon` entries without a file read well. It is independent of the lesson's own `summary`: no cross-file rule compares them.
+
+### 2.7 Inline Markdown grammar
+
+Reference tokenizer: `lesson_contract.markdown.parse_inline(text) -> list[Token]`; the site implements the TypeScript twin. Both test against `contract/fixtures/markdown-vectors.json` (`[{case, input, tokens}]`, tokens as `{type, text}` plus `href` for links). Output is a **flat** list of tokens `text | code | strong | em | link`, each with plain `text` (escapes already resolved); adjacent literal text is merged into one `text` token; `""` → `[]`.
+
+Scan left to right; at each position the first matching rule applies:
+
+1. **Escape.** `\` followed by one of `` \ ` * [ ] ( ) `` produces that character as literal text. A `\` before any other character (or at the end) is a literal backslash.
+2. **Code span.** `` ` `` followed by at least one character and the next `` ` `` → `code` with the content verbatim (no escapes, no markers, no trimming). No closing backtick, or `` `` `` (empty) → the backtick is literal. Code spans cannot contain a backtick.
+3. **Strong.** `**` opens only if the next character exists and is not whitespace. It closes at the first unescaped `**` that is preceded by a non-whitespace character and comes after at least one content character. Content is plain text (escapes resolved; `*`, `` ` ``, `[` are literal inside). No valid closer → both `*` are literal and scanning continues after them.
+4. **Em.** A single `*` (not followed by `*`) opens only if the next character exists and is not whitespace; it closes at the first unescaped `*` preceded by a non-whitespace character. Content is plain text as for strong. No valid closer → the `*` is literal. Emphasis may be intraword (`snake*case*name`).
+5. **Link.** `[text](href)`: `text` runs to the first unescaped `]` (escapes resolved; an unescaped `[` inside makes the outer `[` literal; must be non-empty), then `(` must follow immediately, and `href` runs to the first `)`. Valid only if `href` starts with `https://`, has something after the scheme and contains no whitespace; otherwise the `[` is literal. Link text is plain (no formatting inside).
+6. Anything else is literal text, including `<`, `>`, `_` and `#`.
+
+Whitespace means space, tab, LF, CR. There is **no nesting**: markers inside strong, em and link text are literal, so `**a *b* c**` is one strong token `a *b* c`, and `**bold *em***` is strong `bold *em` followed by text `*`. Authors who need a literal marker escape it (`\*`).
 Array order is display order; prev/next navigation flattens tracks in order. `title` is duplicated so `coming_soon` entries need no file; rule C3 keeps it consistent when a file exists. Proposed v1 catalog: `.planning/lesson-contract/example-catalog.json`.
 
 ---
@@ -185,7 +200,7 @@ Issues raised while turning a file into a model (not rules, but reported by `che
 | L9 `flow_unknown_entity` / `flow_no_link` | Every path entity exists; each consecutive pair is linked (either direction). |
 | L10 `entity_out_of_bounds` / `entity_cell_collision` | `0 ≤ col < cols`, `0 ≤ row < rows`; no two entities in the same cell in a step. |
 | L11 `group_unknown_member` / `group_overlap` | Members exist; an entity is in at most one group. |
-| L14 `raw_html` | No `<tag` / `</tag` patterns (`<[A-Za-z/!]`) in Markdown fields. `<` followed by space or digit (e.g. `p95 < 2 s`) is allowed. |
+| L14 `raw_html` | No `<tag` / `</tag` / `<!` patterns (`<[A-Za-z/!]`) in the non-code tokens of Markdown fields (tokenized per §2.7). `<` followed by space or digit (e.g. `p95 < 2 s`) is allowed, and anything inside a code span is code (`` `List<int>` `` is fine). |
 | L15 `missing_in_production` | At least one step has non-empty `in_production`. |
 | L16 `entity_kind_changed` | An entity id reused across steps keeps the same `kind`. |
 | L17 `metric_value_invalid` / `metric_unit_invalid` | Values ≥ 0; `percent` values ≤ 1; `unit` is `null` for `percent`, `duration_ms`, `usd`. |
