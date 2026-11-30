@@ -1,0 +1,1625 @@
+{
+  "schema_version": 1,
+  "id": "evals-llm-judge-ci",
+  "title": "Evals: from dataset to regression in CI",
+  "summary": "A prompt change that looked better on three examples. Building the eval that catches it: labeled data, a calibrated LLM judge, and a paired regression gate in CI.",
+  "level": "intermediate",
+  "minutes": 12,
+  "layout": {
+    "cols": 6,
+    "rows": 3
+  },
+  "metrics": [
+    {
+      "id": "catch_rate",
+      "label": "Unfaithful caught",
+      "description": "Share of summaries the expert raters judged unfaithful that the judge also flags.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "false_alarm_rate",
+      "label": "False alarms",
+      "description": "Share of summaries the expert raters judged faithful that the judge flags anyway.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "faithful_rate",
+      "label": "Faithful summaries",
+      "description": "Share of the summarizer's own summaries that the rubric judge passes as faithful.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "judge_calls_per_item",
+      "label": "Judge calls / item",
+      "description": "Mean number of judge model calls needed to judge one summary.",
+      "format": "decimal",
+      "precision": 1,
+      "unit": "calls",
+      "better": "down"
+    },
+    {
+      "id": "judge_cost_per_1k_usd",
+      "label": "Judge cost / 1k items",
+      "description": "Judge model cost for 1,000 judged summaries, at OpenCode Go list prices.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "gen_cost_per_1k_usd",
+      "label": "Summary cost / 1k",
+      "description": "Summarizer model cost for 1,000 summaries, at OpenCode Go list prices.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why three good-looking examples prove nothing",
+      "step": "vibe-check"
+    },
+    {
+      "text": "Measuring a judge against human labels",
+      "step": "naive-judge"
+    },
+    {
+      "text": "When an off-the-shelf metric's definition is not yours",
+      "step": "off-the-shelf"
+    },
+    {
+      "text": "A rubric aligned with the human definition",
+      "step": "rubric-judge"
+    },
+    {
+      "text": "A paired regression gate that blocks the change",
+      "step": "gate-catches"
+    },
+    {
+      "text": "Checking the gate against noise",
+      "step": "noise-floor"
+    }
+  ],
+  "steps": [
+    {
+      "id": "vibe-check",
+      "short": "Vibe check",
+      "chapter": "problem",
+      "title": "Three good-looking examples are not an eval",
+      "body": [
+        "A team summarizes news articles with a small model. Someone rewrites the prompt to make the summaries *\"engaging, with brief background so readers understand why it matters\"*. They try three articles, the new summaries read better, and the change ships.",
+        "Nothing measured whether the new summaries still say only what the article says. This lesson builds that measurement: a labeled dataset, a judge checked against human ratings, and a gate that runs on every prompt change."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "\"Reads better\" and \"is still true\" are different properties. Eyeballing measures the first."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Prompt v1 -> v2 (engaging, adds background)"
+        },
+        {
+          "op": "add",
+          "text": "Checked on 3 examples"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "catch_rate": null,
+        "false_alarm_rate": null,
+        "faithful_rate": null,
+        "judge_calls_per_item": null,
+        "judge_cost_per_1k_usd": null,
+        "gen_cost_per_1k_usd": null
+      },
+      "measurement": null,
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "dev",
+            "kind": "human",
+            "label": "Developer",
+            "sublabel": null,
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Prompt v2",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "changed",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "summarizer",
+            "kind": "llm",
+            "label": "Summarizer",
+            "sublabel": "via LiteLLM",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "samples",
+            "kind": "document",
+            "label": "3 example outputs",
+            "sublabel": null,
+            "col": 4,
+            "row": 1,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "looks good",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "prod",
+            "kind": "generic",
+            "label": "Production",
+            "sublabel": null,
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "shipped v2",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "dev-summarizer",
+            "source": "dev",
+            "target": "summarizer",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-summarizer",
+            "source": "prompt",
+            "target": "summarizer",
+            "label": "system prompt",
+            "style": "solid",
+            "arrow": "none"
+          },
+          {
+            "id": "summarizer-samples",
+            "source": "summarizer",
+            "target": "samples",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "samples-prod",
+            "source": "samples",
+            "target": "prod",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "try",
+            "path": [
+              "dev",
+              "summarizer"
+            ],
+            "kind": "request",
+            "label": "3 articles",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "out",
+            "path": [
+              "summarizer",
+              "samples"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "ship",
+            "path": [
+              "samples",
+              "prod"
+            ],
+            "kind": "event",
+            "label": "merge",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "naive-judge",
+      "short": "Naive judge",
+      "chapter": "technique",
+      "title": "An LLM judge is a measuring instrument. Measure it first",
+      "body": [
+        "SummEval has 100 CNN/DailyMail articles, each with 16 machine summaries. Three expert annotators rated every summary for *consistency*: does it state only facts supported by the article? We keep the clear cases: summaries all three experts rated 5 (faithful) and summaries averaging 3 or less (unfaithful). For each of 83 articles we take one of each, 166 summaries in total.",
+        "The first judge is one line: *is this summary faithful to the article?*, run by a different model family than the generator. It catches **90%** of the unfaithful summaries and wrongly flags 12% of the faithful ones.",
+        "Those two numbers are what a judge is worth as a gate: the share of real problems it misses, and the share of good changes it would block."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Report catch rate and false-alarm rate separately. On a skewed dataset, overall agreement can look high while the judge misses most failures."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "SummEval: 166 expert-labeled summaries"
+        },
+        {
+          "op": "add",
+          "text": "One-line judge, structured verdict"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "prompt = \"\"\"Is this summary faithful to the article?\nReturn {\"faithful\": true or false}.\"\"\"\nschema = {\"type\": \"object\", \"properties\": {\"faithful\": {\"type\": \"boolean\"}},\n          \"required\": [\"faithful\"], \"additionalProperties\": False}\n\nfor article, summary, label in labeled_pairs:  # 166 clear-cut pairs\n    reply = await chat(\"judge\", prompt, article, summary, response_format=schema)\n    caught += label == \"unfaithful\" and not reply[\"faithful\"]\n    false_alarms += label == \"faithful\" and not reply[\"faithful\"]\n",
+        "caption": "Naive judge over clear-cut SummEval pairs"
+      },
+      "in_production": [],
+      "metrics": {
+        "catch_rate": 0.903614,
+        "false_alarm_rate": 0.120482,
+        "faithful_rate": null,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.067869,
+        "gen_cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "judge_naive",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "humans",
+            "kind": "human",
+            "label": "Expert raters",
+            "sublabel": "3 raters, 1-5 consistency",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 articles, 166 summaries",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "one-line prompt",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "90% caught",
+                "tone": "info"
+              },
+              {
+                "text": "12% false alarms",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-judge",
+            "source": "dataset",
+            "target": "judge",
+            "label": "article + summary",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "humans-agreement",
+            "source": "humans",
+            "target": "agreement",
+            "label": "expert labels",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pair",
+            "path": [
+              "dataset",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "eden hazard scored a 1-0 lead against manchester united at stamford bridge on saturday . the chelsea forward eden hazar…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "verdict",
+            "path": [
+              "judge",
+              "agreement"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "not faithful",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "labels",
+            "path": [
+              "humans",
+              "agreement"
+            ],
+            "kind": "event",
+            "label": "expert mean 1.0",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "off-the-shelf",
+      "short": "Off-the-shelf",
+      "chapter": "tradeoff",
+      "title": "An off-the-shelf metric measures its own definition",
+      "body": [
+        "DeepEval's `FaithfulnessMetric` breaks the check down: extract facts from the article, extract claims from the summary, classify each claim. That is 3.0 calls judge calls per summary instead of one, and $0.42 per 1,000 summaries.",
+        "It catches 59% of the unfaithful summaries. The definition explains part of the gap: the metric counts a claim as faithful when it does not *contradict* the source. SummEval's annotators also penalized facts that are simply *not in* the source. A summary that adds outside background passes the metric and fails the humans."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Read the metric's definition before trusting its number. Calibration against your own labels is how you find out it measures something else."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Judge -> DeepEval FaithfulnessMetric"
+        },
+        {
+          "op": "update",
+          "text": "1 -> 3 judge calls per summary"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "from deepeval.metrics import FaithfulnessMetric\nfrom deepeval.test_case import LLMTestCase\n\nmetric = FaithfulnessMetric(\n    model=GatewayDeepEvalModel(ctx),  # every call through the lab gateway\n    threshold=1.0, include_reason=False, eval_mode=\"llm\",\n)\nawait metric.a_measure(LLMTestCase(\n    input=\"Summarize the news article.\",\n    actual_output=summary, retrieval_context=[article],\n))\nunfaithful = metric.score < 1.0  # ~3 judge calls: truths, claims, verdicts\n",
+        "caption": "Off-the-shelf faithfulness through the metered gateway"
+      },
+      "in_production": [],
+      "metrics": {
+        "catch_rate": 0.585366,
+        "false_alarm_rate": 0.170732,
+        "faithful_rate": null,
+        "judge_calls_per_item": 3.0,
+        "judge_cost_per_1k_usd": 0.421571,
+        "gen_cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "judge_faithfulness",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "humans",
+            "kind": "human",
+            "label": "Expert raters",
+            "sublabel": "3 raters, 1-5 consistency",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 articles, 166 summaries",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "DeepEval Faithfulness",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "3.0 calls calls / item",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "59% caught",
+                "tone": "info"
+              },
+              {
+                "text": "17% false alarms",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-judge",
+            "source": "dataset",
+            "target": "judge",
+            "label": "article + summary",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "humans-agreement",
+            "source": "humans",
+            "target": "agreement",
+            "label": "expert labels",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pair",
+            "path": [
+              "dataset",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "eden hazard scored a 1-0 lead against manchester united at stamford bridge on saturday . the chelsea forward eden hazar…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "claims",
+            "path": [
+              "judge",
+              "agreement"
+            ],
+            "kind": "error",
+            "label": null,
+            "payload": "3 claims, 0 contradicted",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "labels",
+            "path": [
+              "humans",
+              "agreement"
+            ],
+            "kind": "event",
+            "label": "expert mean 1.0",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "rubric-judge",
+      "short": "Rubric judge",
+      "chapter": "technique",
+      "title": "Align the judge with the human definition",
+      "body": [
+        "G-Eval lets you state the criterion yourself. We give it SummEval's own definition of consistency, explicit evaluation steps (list the summary's facts, check each against the article, penalize anything unsupported) and a 0-10 rubric where 8 or more means every fact is supported. The pass threshold follows the rubric. It was not tuned on these labels.",
+        "One judge call per summary. Unfaithful caught: **93%** (naive judge: 90%, off-the-shelf: 59%). False alarms: 8%. Cost: $0.14 per 1,000 summaries.",
+        "This is the judge the gate will use. Its catch rate is also the gate's blind spot: about 7% of unfaithful summaries will still pass."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Freeze the judge (model, prompt, rubric, threshold) and version it. Changing the judge changes every score, so treat it like a schema migration."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Judge -> G-Eval with SummEval's definition"
+        },
+        {
+          "op": "add",
+          "text": "Rubric 0-10, pass at 8"
+        },
+        {
+          "op": "update",
+          "text": "3 -> 1 judge call per summary"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "from deepeval.metrics import GEval\nfrom deepeval.metrics.g_eval import Rubric\nfrom deepeval.test_case import LLMTestCase, SingleTurnParams\n\nmetric = GEval(\n    name=\"Consistency\",\n    criteria=SUMMEVAL_CONSISTENCY,  # factual alignment; penalize unsupported facts\n    evaluation_steps=[...],  # explicit: no step-generation call\n    rubric=[\n        Rubric(score_range=(0, 3), expected_outcome=\"contradiction\"),\n        Rubric(score_range=(4, 7), expected_outcome=\"unsupported addition\"),\n        Rubric(score_range=(8, 10), expected_outcome=\"every fact supported\"),\n    ],\n    evaluation_params=[SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT],\n    model=GatewayDeepEvalModel(ctx), threshold=0.8,\n)\n",
+        "caption": "G-Eval rubric aligned with SummEval consistency"
+      },
+      "in_production": [
+        "On evaluation work for LLM features, the step that pays off most is a small human-labeled set drawn from real traffic, not a bigger synthetic one. A few hundred labeled cases show whether the judge agrees with the people who own the definition.",
+        "I keep the judge in a different model family from the generator and pin it like a dependency. When the judge model changes, the labeled set is re-run first, before any product metric is trusted again."
+      ],
+      "metrics": {
+        "catch_rate": 0.927711,
+        "false_alarm_rate": 0.084337,
+        "faithful_rate": null,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.137133,
+        "gen_cost_per_1k_usd": null
+      },
+      "measurement": {
+        "variant": "judge_rubric",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "humans",
+            "kind": "human",
+            "label": "Expert raters",
+            "sublabel": "3 raters, 1-5 consistency",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 articles, 166 summaries",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "G-Eval rubric",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "calibrated",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "93% caught",
+                "tone": "info"
+              },
+              {
+                "text": "8% false alarms",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-judge",
+            "source": "dataset",
+            "target": "judge",
+            "label": "article + summary",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "humans-agreement",
+            "source": "humans",
+            "target": "agreement",
+            "label": "expert labels",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pair",
+            "path": [
+              "dataset",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "eden hazard scored a 1-0 lead against manchester united at stamford bridge on saturday . the chelsea forward eden hazar…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "verdict",
+            "path": [
+              "judge",
+              "agreement"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "score 2/10: The summary contradicts the article by saying John Terry scored a goal for Manchester Uni…",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "labels",
+            "path": [
+              "humans",
+              "agreement"
+            ],
+            "kind": "event",
+            "label": "expert mean 1.0",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "baseline",
+      "short": "Baseline",
+      "chapter": "technique",
+      "title": "Score the current prompt on every article",
+      "body": [
+        "Now the judge evaluates our own system. The summarizer runs prompt v1 (*\"Summarize the article in at most 3 sentences. Use only facts stated in the article.\"*) on all 83 articles, and the rubric judge scores each summary.",
+        "**94%** of summaries pass. Generation costs $0.13 per 1,000 summaries; judging them costs $0.14. The per-article verdicts are stored as the baseline."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "The baseline is a set of paired verdicts, one per article, not a single average. Pairing is what lets a small set detect a regression."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Summarizer, prompt v1, all 83 articles"
+        },
+        {
+          "op": "update",
+          "text": "Judge moves into the pipeline"
+        },
+        {
+          "op": "add",
+          "text": "Baseline verdicts stored"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "baseline: dict[str, bool] = {}\nfor article_id, article in articles:  # n = 83\n    summary = await chat(\"generator\", PROMPT_V1, article)\n    score = await rubric.a_measure(LLMTestCase(input=article, actual_output=summary))\n    baseline[article_id] = score >= 0.8  # freeze the judge: judge_rubric@1\n",
+        "caption": "Baseline: summarize with v1, judge with the frozen rubric"
+      },
+      "in_production": [],
+      "metrics": {
+        "catch_rate": null,
+        "false_alarm_rate": null,
+        "faithful_rate": 0.939759,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.137163,
+        "gen_cost_per_1k_usd": 0.134995
+      },
+      "measurement": {
+        "variant": "sut_v1",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 CNN/DM articles",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Prompt v1",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "summarizer",
+            "kind": "llm",
+            "label": "Summarizer",
+            "sublabel": "via LiteLLM",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "G-Eval rubric",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 4,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "93% caught",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-summarizer",
+            "source": "dataset",
+            "target": "summarizer",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-summarizer",
+            "source": "prompt",
+            "target": "summarizer",
+            "label": "system prompt",
+            "style": "solid",
+            "arrow": "none"
+          },
+          {
+            "id": "summarizer-judge",
+            "source": "summarizer",
+            "target": "judge",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "muted",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "article",
+            "path": [
+              "dataset",
+              "summarizer"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "After Chelsea forward Eden Hazard had scored give his side a 1-0 lead against Manchester United at Stamford Bridge on S…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "summary",
+            "path": [
+              "summarizer",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Chelsea captain John Terry made a strong challenge from behind on Manchester United striker Radamel Falcao during the b…",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "judge",
+              "agreement"
+            ],
+            "kind": "event",
+            "label": "passes",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "gate-catches",
+      "short": "Gate catches it",
+      "chapter": "technique",
+      "title": "The engaging prompt fails the gate",
+      "body": [
+        "The same 83 articles, prompt v2. Faithful summaries go from 94% to **22%**. Summaries also get longer: 81.8 -> 99.7 words, and generation cost goes from $0.13 to $0.15 per 1,000.",
+        "The gate compares the two runs article by article. On 60 articles the baseline passed and v2 failed; the reverse happened on 0. The drop of 72% points is above the 5-point tolerance, and an exact McNemar test gives p = 0.000. **The gate fails, and the pull request is blocked.**",
+        "In this repo the gate runs in CI on the recorded verdicts of this run, so CI needs no API key and costs nothing. In a live pipeline the same function runs after the candidate is evaluated, under a spend cap."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "A typical failing v2 summary: \"Chelsea's 1-0 win over Manchester United at Stamford Bridge was decided by Eden Hazard's first-half goal, but the build…\"."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Prompt v1 -> v2"
+        },
+        {
+          "op": "add",
+          "text": "Paired gate: tolerance 5 pt, McNemar p < 0.05"
+        },
+        {
+          "op": "add",
+          "text": "Gate status: fail"
+        }
+      ],
+      "code": {
+        "language": "yaml",
+        "source": "# Live pipeline sketch. In this repo CI replays recorded verdicts instead.\njobs:\n  eval-gate:\n    if: contains(github.event.pull_request.changed_files, 'prompts/')\n    steps:\n      - run: uv run lab run evals-llm-judge-ci --variant sut_candidate --max-usd 0.10\n        env:\n          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}\n      - run: uv run pytest tests/eval_gate.py  # gate(baseline, candidate)\n",
+        "caption": "Live CI sketch; this repo replays verdicts"
+      },
+      "in_production": [
+        "In pipelines I have built, prompt and model changes go through the same gate as code: a fixed eval set, a frozen judge, a paired comparison against the last accepted run, and a spend cap on the eval job. The gate's output is a diff of verdicts per case, so a reviewer can open the failing cases instead of arguing about an average."
+      ],
+      "metrics": {
+        "catch_rate": null,
+        "false_alarm_rate": null,
+        "faithful_rate": 0.216867,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.156514,
+        "gen_cost_per_1k_usd": 0.149557
+      },
+      "measurement": {
+        "variant": "sut_v2",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 CNN/DM articles",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Prompt v2",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "changed",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "summarizer",
+            "kind": "llm",
+            "label": "Summarizer",
+            "sublabel": "via LiteLLM",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "G-Eval rubric",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 4,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "93% caught",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "gate",
+            "kind": "generic",
+            "label": "CI gate",
+            "sublabel": "McNemar, 5 pt",
+            "col": 5,
+            "row": 1,
+            "status": "error",
+            "badges": [
+              {
+                "text": "fail: -72% pt",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "baseline",
+            "kind": "database",
+            "label": "Baseline verdicts",
+            "sublabel": "v1, 83 verdicts",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-summarizer",
+            "source": "dataset",
+            "target": "summarizer",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-summarizer",
+            "source": "prompt",
+            "target": "summarizer",
+            "label": "system prompt",
+            "style": "solid",
+            "arrow": "none"
+          },
+          {
+            "id": "summarizer-judge",
+            "source": "summarizer",
+            "target": "judge",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "muted",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-gate",
+            "source": "judge",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "baseline-gate",
+            "source": "baseline",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "article",
+            "path": [
+              "dataset",
+              "summarizer"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "After Chelsea forward Eden Hazard had scored give his side a 1-0 lead against Manchester United at Stamford Bridge on S…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "summary",
+            "path": [
+              "summarizer",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Chelsea's 1-0 win over Manchester United at Stamford Bridge was decided by Eden Hazard's first-half goal, but the build…",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "verdicts",
+            "path": [
+              "judge",
+              "gate"
+            ],
+            "kind": "error",
+            "label": "22% faithful: blocked",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "base",
+            "path": [
+              "baseline",
+              "gate"
+            ],
+            "kind": "request",
+            "label": "v1: 94% faithful",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "noise-floor",
+      "short": "Noise floor",
+      "chapter": "tradeoff",
+      "title": "A gate that fires on noise gets ignored",
+      "body": [
+        "Now rerun the baseline prompt unchanged. Generation and judging are not perfectly repeatable even at temperature 0, so some verdicts flip: 4 one way, 4 the other. Faithful summaries: 94% vs 94%. The gate passes (p = 0.637).",
+        "The tolerance and the significance test are a tradeoff. With 83 articles, the gate can reliably see drops of about 13% points. Smaller regressions need more articles, and every article adds a generation and a judge call. This run's judge spend was 86% of the total."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Run an A/A check whenever the judge, the dataset or the tolerance changes. If an unchanged prompt fails, the gate is miscalibrated."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "A/A rerun of prompt v1"
+        },
+        {
+          "op": "add",
+          "text": "Gate status: pass"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def gate(baseline, candidate, tolerance=0.05, alpha=0.05):\n    pairs = [(baseline[i], candidate[i]) for i in shared if both_not_none]\n    b = sum(1 for x, y in pairs if x and not y)  # new failures\n    c = sum(1 for x, y in pairs if y and not x)  # new passes\n    drop = pass_rate(baseline) - pass_rate(candidate)\n    p = sum(math.comb(b + c, k) for k in range(b, b + c + 1)) / 2 ** (b + c)\n    return \"fail\" if drop > tolerance and p < alpha else \"pass\"\n",
+        "caption": "Paired gate: tolerance + exact McNemar"
+      },
+      "in_production": [],
+      "metrics": {
+        "catch_rate": null,
+        "false_alarm_rate": null,
+        "faithful_rate": 0.939759,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.142177,
+        "gen_cost_per_1k_usd": 0.134449
+      },
+      "measurement": {
+        "variant": "sut_v1_rerun",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 CNN/DM articles",
+            "col": 0,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Prompt v1",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "summarizer",
+            "kind": "llm",
+            "label": "Summarizer",
+            "sublabel": "via LiteLLM",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "G-Eval rubric",
+            "col": 4,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 4,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "93% caught",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "gate",
+            "kind": "generic",
+            "label": "CI gate",
+            "sublabel": "McNemar, 5 pt",
+            "col": 5,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "pass",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "baseline",
+            "kind": "database",
+            "label": "Baseline verdicts",
+            "sublabel": "v1, 83 verdicts",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-summarizer",
+            "source": "dataset",
+            "target": "summarizer",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-summarizer",
+            "source": "prompt",
+            "target": "summarizer",
+            "label": "system prompt",
+            "style": "solid",
+            "arrow": "none"
+          },
+          {
+            "id": "summarizer-judge",
+            "source": "summarizer",
+            "target": "judge",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "muted",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-gate",
+            "source": "judge",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "baseline-gate",
+            "source": "baseline",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "article",
+            "path": [
+              "dataset",
+              "summarizer"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "After Chelsea forward Eden Hazard had scored give his side a 1-0 lead against Manchester United at Stamford Bridge on S…",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "summary",
+            "path": [
+              "summarizer",
+              "judge"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Chelsea captain John Terry made a strong challenge from behind on Manchester United striker Radamel Falcao during the b…",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "verdicts",
+            "path": [
+              "judge",
+              "gate"
+            ],
+            "kind": "response",
+            "label": "94% faithful: pass",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "base",
+            "path": [
+              "baseline",
+              "gate"
+            ],
+            "kind": "request",
+            "label": "v1: 94% faithful",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: measure the judge, then let it gate",
+      "body": [
+        "Labeled data defines what *faithful* means. Calibration shows how well each judge matches that definition: 90%, 59% and 93% of unfaithful summaries caught, at 1.0 calls, 3.0 calls and 1.0 calls calls each. A paired gate with a tolerance blocked the engaging prompt (72%-point drop) and passed an unchanged rerun.",
+        "Methodology: SummEval (MIT), 83 articles, 166 expert-labeled summaries for calibration (consistency 5.0 vs <= 3.0; ambiguous ones excluded), one pass per variant (seed 20261130). Subset: 83 articles with both a clearly consistent and a clearly inconsistent machine summary. The judge is a different model family from the generator. CI replays the recorded verdicts of this run."
+      ],
+      "callout": null,
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "catch_rate": null,
+        "false_alarm_rate": null,
+        "faithful_rate": 0.939759,
+        "judge_calls_per_item": 1.0,
+        "judge_cost_per_1k_usd": 0.137163,
+        "gen_cost_per_1k_usd": 0.134995
+      },
+      "measurement": {
+        "variant": "sut_v1",
+        "sample_size": 83
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "SummEval",
+            "sublabel": "83 CNN/DM articles",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Prompt v1",
+            "sublabel": null,
+            "col": 2,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "summarizer",
+            "kind": "llm",
+            "label": "Summarizer",
+            "sublabel": "via LiteLLM",
+            "col": 2,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "G-Eval rubric",
+            "col": 4,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "agreement",
+            "kind": "validator",
+            "label": "Agreement check",
+            "sublabel": null,
+            "col": 4,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "93% caught",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "gate",
+            "kind": "generic",
+            "label": "CI gate",
+            "sublabel": "McNemar, 5 pt",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "blocks v2",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "baseline",
+            "kind": "database",
+            "label": "Baseline verdicts",
+            "sublabel": "v1, 83 verdicts",
+            "col": 5,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "dataset-summarizer",
+            "source": "dataset",
+            "target": "summarizer",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-summarizer",
+            "source": "prompt",
+            "target": "summarizer",
+            "label": "system prompt",
+            "style": "solid",
+            "arrow": "none"
+          },
+          {
+            "id": "summarizer-judge",
+            "source": "summarizer",
+            "target": "judge",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-agreement",
+            "source": "judge",
+            "target": "agreement",
+            "label": "verdicts",
+            "style": "muted",
+            "arrow": "end"
+          },
+          {
+            "id": "judge-gate",
+            "source": "judge",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "baseline-gate",
+            "source": "baseline",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "article",
+            "path": [
+              "dataset",
+              "summarizer"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": false,
+    "run_date": "2026-11-30",
+    "lab_commit": "d4511b4c2e78c042d2d03541fb2505968365f857",
+    "models": [
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      },
+      {
+        "role": "judge",
+        "name": "gpt-6-luna"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "SummEval (Fabbri et al., 2021), MTEB copy",
+        "url": "https://huggingface.co/datasets/mteb/summeval",
+        "license": "MIT",
+        "subset": "83 articles with both a clearly consistent and a clearly inconsistent machine summary",
+        "sample_size": 83,
+        "revision": "bfc121155064afa2d81b5505682ffc0d96f4334c"
+      }
+    ],
+    "notes": "One pass per sample, n = 83 per step, seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Costs at OpenCode Go list prices. Human labels: expert mean consistency exactly 5.0 is faithful, <= 3.0 is unfaithful; ambiguous summaries in between are excluded, so calibration describes clear-cut cases. Each article contributes one faithful and one unfaithful summary (seeded by article id). G-Eval uses the raw integer score without logprob weighting. DeepEval 4.3.6 with eval_mode=llm; this repo's CI replays recorded gate verdicts (no live API key)."
+  }
+}

@@ -16,7 +16,7 @@
           "id": "evals-llm-judge-ci",
           "title": "Evals: from dataset to regression in CI",
           "summary": "Build an evaluation dataset, score answers with an LLM judge and fail the CI build when quality regresses.",
-          "status": "coming_soon"
+          "status": "ready"
         },
         {
           "id": "observability-langfuse",
