@@ -56,6 +56,8 @@ async def test_unreachable_gateway_fails_and_says_what_still_works(tmp_path: Pat
     assert checks["gateway"].status == "fail"
     assert "--fake" in checks["gateway"].detail
     assert checks["provider key"].status == "warn"
+    assert checks["openrouter key"].status == "skip"
+    assert "chat-alt" in checks["openrouter key"].detail
     assert checks["langfuse"].status == "warn"
     assert report.exit_code == 3
 
@@ -85,7 +87,7 @@ def _sse() -> bytes:
 
 @respx.mock
 async def test_probe_records_doctor_spend(tmp_path: Path) -> None:
-    s = _settings(tmp_path)
+    s = _settings(tmp_path, opencode_api_key="oc-test", openrouter_api_key="or-test")
     respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
     respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
     respx.post(f"{BASE}/v1/chat/completions").mock(
@@ -101,8 +103,28 @@ async def test_probe_records_doctor_spend(tmp_path: Path) -> None:
 
 
 @respx.mock
+async def test_probe_skips_openrouter_aliases_without_their_key(tmp_path: Path) -> None:
+    s = _settings(tmp_path, opencode_api_key="oc-test")
+    respx.get(f"{BASE}/health/liveliness").mock(return_value=httpx.Response(200, json="ok"))
+    respx.get(f"{BASE}/model/info").mock(return_value=httpx.Response(200, json=_model_info(s)))
+    chat = respx.post(f"{BASE}/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200, content=_sse(), headers={"content-type": "text/event-stream"}
+        )
+    )
+    report = await run_doctor(s, http=httpx.AsyncClient(), with_probe=True)
+    checks = _by_name(report)
+    assert checks["probe chat-alt"].status == "skip"
+    assert "OPENROUTER_API_KEY" in checks["probe chat-alt"].detail
+    assert checks["probe chat-small"].status == "ok"
+    probed = {json.loads(c.request.content)["model"] for c in chat.calls}
+    assert "chat-alt" not in probed and "chat-small" in probed
+    assert report.exit_code == 0
+
+
+@respx.mock
 async def test_probe_is_refused_near_the_total_cap(tmp_path: Path) -> None:
-    s = _settings(tmp_path)
+    s = _settings(tmp_path, opencode_api_key="oc-test", openrouter_api_key="or-test")
     JsonlSpendLedger(s.paths.ledger).append(
         [
             SpendEntry(

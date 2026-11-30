@@ -109,6 +109,23 @@ def _local(s: Settings, r: DoctorReport) -> None:
             "warn",
             f"OPENCODE_API_KEY is empty: live runs and probes cannot reach a model; {OFFLINE_NOTE}",
         )
+    openrouter = sorted(a for a, c in s.models.aliases.items() if c.provider == "openrouter")
+    if s.env.openrouter_api_key:
+        r.add("openrouter key", "ok", "OPENROUTER_API_KEY is set (used by the gateway only)")
+    else:
+        r.add(
+            "openrouter key",
+            "skip",
+            f"OPENROUTER_API_KEY is empty: {', '.join(openrouter)} are skipped by probes"
+            " and fail live",
+        )
+
+
+def _missing_key(s: Settings, alias: str) -> str | None:
+    """The empty provider key an alias needs, if any."""
+    if s.models.aliases[alias].provider == "openrouter":
+        return None if s.env.openrouter_api_key else "OPENROUTER_API_KEY"
+    return None if s.env.opencode_api_key else "OPENCODE_API_KEY"
 
 
 async def _gateway(s: Settings, http: httpx.AsyncClient, r: DoctorReport) -> bool:
@@ -235,6 +252,10 @@ async def probe(
     )
     spent_run = 0.0
     for alias in chat_aliases:
+        missing = _missing_key(s, alias)
+        if missing:
+            r.add(f"probe {alias}", "skip", f"{missing} is empty in .env")
+            continue
         upstream = s.models.aliases[alias].expected_upstream
         price = price_of(s.pricing, upstream)
         worst = (200 * price.input_per_mtok + PROBE_MAX_TOKENS * price.output_per_mtok) / 1e6

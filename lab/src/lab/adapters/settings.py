@@ -19,7 +19,8 @@ REPO_ROOT = LAB_DIR.parent
 
 class Env(BaseSettings):
     """Variable names are the infra plan's (`.env.example`). The lab never sends
-    `OPENCODE_API_KEY` anywhere; it only reports whether it is set (`lab doctor`)."""
+    `OPENCODE_API_KEY` / `OPENROUTER_API_KEY` anywhere; it only reports whether they are set
+    (`lab doctor`)."""
 
     model_config = SettingsConfigDict(
         env_file=REPO_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
@@ -28,6 +29,7 @@ class Env(BaseSettings):
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
     opencode_api_key: str | None = None
+    openrouter_api_key: str | None = None
     langfuse_base_url: str | None = None
     langfuse_host: str | None = None
     langfuse_public_key: str | None = None
