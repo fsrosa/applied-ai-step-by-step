@@ -61,5 +61,10 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
 - **Embeddings:** `embed` = `qwen3-embedding-8b` with `dimensions: 1024` (bge-m3 is not on Go). Vector columns stay `vector(1024)`.
 - **Reasoning off:** send `reasoning_effort: "none"` on every measured chat call (verified to give 0 reasoning tokens on deepseek-v4.1-flash, glm-5.3-flash, kimi-k3.1-pro, gpt-6-luna).
 - **Cost metric:** priced from token usage with the Go **list** prices per model (as returned by `https://opencode.ai/inference/go/v1/models`); each response also returns `usage.opencode.list_cost`, which the lab records and cross-checks against its own computation. Prose says costs are at list price.
+- **OpenRouter as second provider (user decision, 2026-11-30).** The user's OpenRouter account uses Google BYOK for Gemini. `OPENROUTER_API_KEY` in `.env` (provided later; everything must work without it, and `lab doctor` / smoke report it as skipped). Base URL `https://openrouter.ai/api/v1`. Send `HTTP-Referer: https://github.com/fsrosa/applied-ai-step-by-step` and `X-Title: Applied AI, Step by Step`. Pin `provider: {only: ["google-ai-studio" or the BYOK provider], allow_fallbacks: false}` so measured calls never silently switch provider. Reasoning off.
+  - `chat-small-backup` = `google/gemini-3.1-flash-lite` via OpenRouter (replaces `glm-5.3-flash`). Lesson 8's fallback becomes a real cross-provider fallback (OpenCode → OpenRouter/Gemini) in addition to the deliberately broken primary.
+  - `chat-alt` = `google/gemini-3.1-flash-lite` via OpenRouter, a different model family for comparisons in any lesson that wants one.
+  - Cost metric uses OpenRouter list prices (from `https://openrouter.ai/api/v1/models`), regardless of BYOK billing; prose says so.
+  - `gemini-4-hydrogen` is not used (US$ 1.50/7.50 per 1M, mid-tier).
 - **Trace links:** `trace_url` stays null until a public Langfuse exists.
 - **Docker Desktop memory:** must be ≥ 10 GiB before running the full stack (user action).
