@@ -180,6 +180,31 @@ async def test_429_maps_to_transport_error_with_retry_after() -> None:
 
 
 @respx.mock
+async def test_openrouter_high_demand_503_is_retryable() -> None:
+    respx.post(f"{BASE}/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            503,
+            json={"error": {"message": "OpenrouterException - model experiencing high demand"}},
+        )
+    )
+    with pytest.raises(TransportError, match="HTTP 503"):
+        await _gateway().complete(_req())
+
+
+@respx.mock
+async def test_an_error_event_inside_the_stream_is_retryable() -> None:
+    respx.post(f"{BASE}/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            content=_sse([{"error": {"message": "high demand", "code": 503}}]),
+            headers={"content-type": "text/event-stream"},
+        )
+    )
+    with pytest.raises(TransportError, match="stream error"):
+        await _gateway().complete(_req())
+
+
+@respx.mock
 async def test_400_is_not_retried() -> None:
     respx.post(f"{BASE}/v1/chat/completions").mock(
         return_value=httpx.Response(400, json={"error": {"message": "bad response_format"}})
