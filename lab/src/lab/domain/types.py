@@ -15,6 +15,12 @@ type CallKind = Literal["chat", "embed", "rerank"]
 type SampleStatus = Literal["ok", "transport_error", "crash"]
 type RunStatus = Literal["running", "complete", "aborted"]
 type SpendKind = Literal["run", "warmup", "doctor", "prepare", "judge"]
+type GatewayErrorKind = Literal[
+    "connection", "timeout", "rate_limit", "server", "guardrail", "client"
+]
+
+# LiteLLM proxy features, read from top-level body keys (`extra_body` goes to the provider).
+PROXY_KEYS = frozenset({"cache", "disable_fallbacks", "guardrails", "metadata", "tags"})
 
 JUDGE_ROLE = "judge"
 PREPARE_ROLE = "prepare"
@@ -82,6 +88,18 @@ class ChatRequest(Record):
     # OpenCode Go session (`x-opencode-session`). Not part of the request hash: replay matches
     # whatever session the recording had. None: the gateway uses the current `GATEWAY_SESSION`.
     session: str | None = None
+    proxy: dict[str, JSON] = Field(default_factory=dict)  # keys in PROXY_KEYS only
+    # Covered by the variant's gateway expectations (lesson 8): metadata, not hashed.
+    expect: bool = False
+
+    @field_validator("proxy")
+    @classmethod
+    def _proxy_keys(cls, value: dict[str, JSON]) -> dict[str, JSON]:
+        unknown = sorted(set(value) - PROXY_KEYS)
+        if unknown:
+            allowed = ", ".join(sorted(PROXY_KEYS))
+            raise ValueError(f"unknown proxy key(s) {', '.join(unknown)}; allowed: {allowed}")
+        return value
 
 
 class ChatResult(Record):
@@ -95,6 +113,8 @@ class ChatResult(Record):
     system_fingerprint: str | None = None
     gateway_cost_usd: float | None = None
     cache_hit: bool = False
+    attempted_fallbacks: int = 0  # `x-litellm-attempted-fallbacks`
+    deployment_id: str | None = None  # `x-litellm-model-id`
 
 
 class FakeReply(Record):
@@ -108,6 +128,7 @@ class FakeReply(Record):
     latency_ms: float | None = None
     upstream_model: str | None = None
     cache_hit: bool = False
+    attempted_fallbacks: int = 0
     error: Exception | None = None  # raised instead of answering (a TransportError)
 
 
@@ -133,6 +154,16 @@ class RerankResult(Record):
 # --- Measurement records ------------------------------------------------------------------
 
 
+class GatewayError(Record):
+    """A failed gateway call kept as data (`ctx.try_chat`, lesson 8): an outage or a guardrail
+    block is the measurement there, not a transport error."""
+
+    kind: GatewayErrorKind
+    status: int | None = None
+    message: str  # at most 200 characters
+    latency_ms: float
+
+
 class CallRecord(Record):
     kind: CallKind
     role: str
@@ -147,6 +178,11 @@ class CallRecord(Record):
     request_hash: str = ""
     gateway_cost_usd: float | None = None
     cache_hit: bool = False
+    covered: bool = False  # under the variant's gateway expectations (E11/E12 exception)
+    attempted_fallbacks: int = 0
+    deployment_id: str | None = None
+    cache_namespace: str | None = None  # `proxy.cache.namespace` the request carried
+    error: GatewayError | None = None  # `try_chat` failure kept as data; priced at 0
 
 
 class SampleRecord(Record):
@@ -187,6 +223,8 @@ class RunConfig(Record):
     # Fields below are additive: `config_hash` leaves them out while they hold their default,
     # so configurations that do not use them keep their hash.
     alias_extras: dict[str, dict[str, JSON]] = Field(default_factory=dict)
+    gateway: dict[str, JSON] = Field(default_factory=dict)  # non-default GatewayExpectations
+    strata: list[str] | None = None  # the variant runs only these strata
 
 
 class RunManifest(Record):

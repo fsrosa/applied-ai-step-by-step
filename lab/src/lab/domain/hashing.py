@@ -13,8 +13,8 @@ from lab.domain.types import ChatRequest, RunConfig
 
 # Fields added after the first runs were cached. Left out of the hash while they hold their
 # default, so adding a field never invalidates caches or cassettes that do not use it.
-ADDITIVE_CONFIG_FIELDS: tuple[str, ...] = ("alias_extras",)
-ADDITIVE_REQUEST_FIELDS: tuple[str, ...] = ()
+ADDITIVE_CONFIG_FIELDS: tuple[str, ...] = ("alias_extras", "gateway", "strata")
+ADDITIVE_REQUEST_FIELDS: tuple[str, ...] = ("proxy",)
 
 
 def _plain(obj: Any) -> Any:
@@ -54,8 +54,9 @@ def config_hash(config: RunConfig) -> str:
 
 
 def request_hash(request: ChatRequest) -> str:
-    """Identifies a request for cassette lookup. The role and the provider session are
-    metadata, not part of the request; additive fields count only when set."""
-    data = request.model_dump(mode="json", exclude={"role", "session"})
+    """Identifies a request for cassette lookup. The role, the provider session and the
+    expectation flag are metadata, not part of the request; additive fields count only when
+    set."""
+    data = request.model_dump(mode="json", exclude={"role", "session", "expect"})
     _without_defaults(data, ChatRequest, ADDITIVE_REQUEST_FIELDS)
     return sha256_hex(canonical(data))[:24]

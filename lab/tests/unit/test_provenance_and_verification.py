@@ -3,8 +3,9 @@ import datetime as dt
 from lesson_contract import DatasetRef, ModelRef
 
 from lab.domain import issues as codes
+from lab.domain.gateway import GatewayExpectations
 from lab.domain.provenance import build_provenance, is_placeholder, models_used
-from lab.domain.types import LessonResults, VariantResult
+from lab.domain.types import CallRecord, LessonResults, RunManifest, VariantResult
 from lab.domain.verification import (
     ClaimCheck,
     HealthThresholds,
@@ -121,15 +122,46 @@ class TestRunIssues:
 
     def test_fallback_served_call_blocks_unless_declared(self) -> None:
         records = [sample("a", calls=[call(model="muse-wonder-1.0")])]
-        [issue] = gateway_issues("v", manifest(), records, frozenset())
+        [issue] = gateway_issues("v", manifest(), records)
         assert issue.code == codes.MODEL_MISMATCH
-        assert gateway_issues("v", manifest(), records, frozenset({"fallback"})) == []
+
+    def test_declared_fallback_on_a_covered_call_passes(self) -> None:
+        records = [sample("a", calls=[_fallback(covered=True, attempted=1)])]
+        assert gateway_issues("v", _demo(), records, FALLBACK) == []
+
+    def test_fallback_to_an_undeclared_model_fails_export_with_e11(self) -> None:
+        stray = _fallback(covered=True, attempted=1).model_copy(update={"upstream_model": "x"})
+        [issue] = gateway_issues("v", _demo(), [sample("a", calls=[stray])], FALLBACK)
+        assert issue.code == codes.MODEL_MISMATCH
+
+    def test_fallback_without_attempted_fallbacks_header_fails_e11(self) -> None:
+        records = [sample("a", calls=[_fallback(covered=True, attempted=0)])]
+        [issue] = gateway_issues("v", _demo(), records, FALLBACK)
+        assert issue.code == codes.MODEL_MISMATCH
+
+    def test_uncovered_classifier_call_in_a_demo_variant_stays_strict(self) -> None:
+        records = [sample("a", calls=[_fallback(covered=False, attempted=1)])]
+        [issue] = gateway_issues("v", _demo(), records, FALLBACK)
+        assert issue.code == codes.MODEL_MISMATCH
 
     def test_gateway_cache_hit_blocks_unless_declared(self) -> None:
         records = [sample("a", calls=[call(cache_hit=True)])]
-        [issue] = gateway_issues("v", manifest(), records, frozenset())
+        [issue] = gateway_issues("v", manifest(), records)
         assert issue.code == codes.GATEWAY_CACHE_HIT
-        assert gateway_issues("v", manifest(), records, frozenset({"cache"})) == []
+
+    def test_cache_hit_in_the_lab_namespace_passes(self) -> None:
+        hit = call(cache_hit=True).model_copy(
+            update={"covered": True, "cache_namespace": "lab-0123456789abcdef"}
+        )
+        assert gateway_issues("v", manifest(), [sample("a", calls=[hit])], CACHE) == []
+
+    def test_cache_hit_without_the_lab_namespace_fails_e12(self) -> None:
+        for namespace in (None, "lab-someotherrun"):
+            hit = call(cache_hit=True).model_copy(
+                update={"covered": True, "cache_namespace": namespace}
+            )
+            [issue] = gateway_issues("v", manifest(), [sample("a", calls=[hit])], CACHE)
+            assert issue.code == codes.GATEWAY_CACHE_HIT
 
     def test_unpriced_model_is_reported(self) -> None:
         [issue] = pricing_issues("v", [sample("a", calls=[call(model="kimi-k3.1-pro")])], PRICING)
@@ -223,3 +255,23 @@ class TestClaims:
         claim = ClaimCheck("uses a missing variant", lambda r: r.variants["nope"].sample_size > 0)
         [issue] = check_claims([claim], results)
         assert "could not be evaluated" in issue.message
+
+
+FALLBACK = GatewayExpectations(fallback_to=frozenset({"chat-small-backup"}), errors_as_data=True)
+CACHE = GatewayExpectations(cache=True)
+
+
+def _demo() -> RunManifest:
+    return manifest(
+        roles={"broken": "demo-broken-primary"},
+        upstreams={
+            "demo-broken-primary": "deepseek-v4.1-flash",
+            "chat-small-backup": "google/gemini-3.1-flash-lite",
+        },
+    )
+
+
+def _fallback(*, covered: bool, attempted: int) -> CallRecord:
+    return call(alias="demo-broken-primary", model="google/gemini-3.1-flash-lite").model_copy(
+        update={"covered": covered, "attempted_fallbacks": attempted}
+    )

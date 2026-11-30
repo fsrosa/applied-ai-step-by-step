@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from lab.domain.types import JSON, BudgetLimits, Record
 
@@ -34,10 +34,25 @@ class LessonModelsConfig(Record):
     roles: dict[str, str] = Field(default_factory=dict)
 
 
+class GatewayDemoConfig(Record):
+    """Aliases broken or opted into gateway features on purpose (lesson 8). Calls covered by
+    a variant's gateway expectations may go only to these."""
+
+    aliases: list[str] = Field(default_factory=list)
+
+
 class ModelsConfig(Record):
     roles: dict[str, str]
     aliases: dict[str, AliasConfig]
     lessons: dict[str, LessonModelsConfig] = Field(default_factory=dict)
+    gateway_demo: GatewayDemoConfig = Field(default_factory=GatewayDemoConfig)
+
+    @model_validator(mode="after")
+    def _demo_aliases_exist(self) -> Self:
+        unknown = sorted(set(self.gateway_demo.aliases) - set(self.aliases))
+        if unknown:
+            raise ValueError(f"[gateway_demo] alias(es) not in [aliases]: {', '.join(unknown)}")
+        return self
 
     def roles_for(self, lesson_id: str, roles: frozenset[str]) -> dict[str, str]:
         """role -> alias for the roles a lesson uses, with per-lesson overrides applied."""

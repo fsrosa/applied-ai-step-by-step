@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from lesson_contract import Lesson
 
 from lab.domain import issues as codes
 from lab.domain.cost import missing_prices
+from lab.domain.gateway import NO_EXPECTATIONS, GatewayExpectations, cache_namespace
 from lab.domain.issues import LabIssue
 from lab.domain.types import LessonResults, PricingTable, RunManifest, SampleRecord
 
@@ -143,21 +144,32 @@ def gateway_issues(
     variant_id: str,
     manifest: RunManifest,
     records: Sequence[SampleRecord],
-    gateway_features: Collection[str],
+    expectations: GatewayExpectations = NO_EXPECTATIONS,
 ) -> list[LabIssue]:
     """E11: a call served by another model than its alias resolves to (gateway fallback).
-    E12: a call answered from the gateway cache. Both are data for variants that declare the
-    feature."""
+    E12: a call answered from the gateway cache. Only a covered call (`expect=True`) of a
+    variant that declares the behaviour may do either: a fallback to an upstream of
+    `fallback_to` that the gateway reports as a fallback, or a hit in the lab's own cache
+    namespace for this run."""
+    upstreams = manifest.config.upstreams
+    fallbacks = {upstreams[a] for a in expectations.fallback_to if a in upstreams}
+    namespace = cache_namespace(manifest.config_hash)
     found: list[LabIssue] = []
     mismatched: list[str] = []
     cached = 0
     for r in records:
         for c in r.calls:
-            expected = manifest.config.upstreams.get(c.alias)
-            if expected is not None and c.upstream_model != expected:
+            if c.error is not None:
+                continue
+            expected = upstreams.get(c.alias)
+            declared_fallback = (
+                c.covered and c.attempted_fallbacks >= 1 and c.upstream_model in fallbacks
+            )
+            if expected is not None and c.upstream_model != expected and not declared_fallback:
                 mismatched.append(f"{r.sample_id}: {c.alias} served by {c.upstream_model}")
-            cached += c.cache_hit
-    if mismatched and "fallback" not in gateway_features:
+            declared_hit = c.covered and expectations.cache and c.cache_namespace == namespace
+            cached += c.cache_hit and not declared_hit
+    if mismatched:
         found.append(
             LabIssue(
                 codes.MODEL_MISMATCH,
@@ -165,7 +177,7 @@ def gateway_issues(
                 variant_id,
             )
         )
-    if cached and "cache" not in gateway_features:
+    if cached:
         found.append(
             LabIssue(
                 codes.GATEWAY_CACHE_HIT,

@@ -138,7 +138,7 @@ async def run_lesson(
     if not plans:
         raise ConfigError(f"lesson {lesson.id} has no variants to run")
     roles = plans[0].config.roles
-    upstreams = plans[0].config.upstreams
+    upstreams = {a: u for p in plans for a, u in p.config.upstreams.items()}
     if deps.resolve_upstreams is not None:
         resolved = await deps.resolve_upstreams(set(upstreams))
         wrong = {a: resolved.get(a) for a, u in upstreams.items() if resolved.get(a) != u}
@@ -368,11 +368,13 @@ def _reselect(deps: Deps, w: _Work, selected_ids: list[str]) -> None:
 
 
 async def _warmup(lesson_id: str, roles: dict[str, str], metering: Metering, deps: Deps) -> None:
-    """Unmeasured minimal calls per chat alias, so cold starts do not skew latency."""
+    """Unmeasured minimal calls per chat alias, so cold starts do not skew latency. Gateway demo
+    aliases are broken or slow on purpose and are not warmed."""
     gateway = MeteredGateway(deps.gateway, metering, None, kind="warmup")
     token = GATEWAY_SESSION.set(warmup_session(lesson_id))
+    demo = set(deps.models.gateway_demo.aliases)
     try:
-        for alias in chat_aliases(roles):
+        for alias in (a for a in chat_aliases(roles) if a not in demo):
             for _ in range(deps.lab.warmup_calls):
                 req = ChatRequest(
                     role=WARMUP_ROLE,
@@ -593,6 +595,8 @@ async def _run_item(
             today=plan.config.today or deps.clock.now().date(),
             recorder=recorder,
             clock=deps.clock,
+            expectations=plan.expectations,
+            config_hash=plan.key.config_hash,
         )
         status: Any = "ok"
         output: Any = None

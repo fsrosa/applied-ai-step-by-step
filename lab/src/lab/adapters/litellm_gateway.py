@@ -35,6 +35,7 @@ from lab.ports import (
     CALL_SCOPE,
     GATEWAY_SESSION,
     Clock,
+    GatewayHttpError,
     ModelInfo,
     ProviderQuotaExhausted,
     QuotaProbe,
@@ -42,6 +43,8 @@ from lab.ports import (
 )
 
 COST_HEADER = "x-litellm-response-cost"
+FALLBACKS_HEADER = "x-litellm-attempted-fallbacks"
+DEPLOYMENT_HEADER = "x-litellm-model-id"
 SESSION_HEADER = "x-opencode-session"
 CACHE_HEADERS = ("x-litellm-cache-hit", "x-litellm-cache-key")
 
@@ -86,6 +89,13 @@ def _cache_hit(headers: Mapping[str, str]) -> bool:
     return bool(headers.get(CACHE_HEADERS[1]))
 
 
+def _int_header(headers: Mapping[str, str], name: str) -> int:
+    try:
+        return int(headers.get(name) or 0)
+    except ValueError:
+        return 0
+
+
 def _retry_after(headers: Mapping[str, str] | None) -> float | None:
     if not headers:
         return None
@@ -99,13 +109,15 @@ def _status_error(path: str, resp: httpx.Response) -> TransportError | None:
     """429 and 5xx retry; other 4xx are lesson or config bugs and propagate."""
     if resp.status_code == 429 or resp.status_code >= 500:
         return TransportError(
-            f"{path}: HTTP {resp.status_code}", retry_after_s=_retry_after(resp.headers)
+            f"{path}: HTTP {resp.status_code}",
+            retry_after_s=_retry_after(resp.headers),
+            status=resp.status_code,
         )
     return None
 
 
-class GatewayRequestError(RuntimeError):
-    """A 4xx answer (bad request, auth, unknown alias): not retried."""
+class GatewayRequestError(GatewayHttpError):
+    """A 4xx answer from LiteLLM (kept for callers that catch the adapter's name)."""
 
 
 @dataclass
@@ -188,6 +200,7 @@ class LiteLLMGateway:
             kwargs["max_tokens"] = req.max_tokens
         if req.extra:
             kwargs["extra_body"] = dict(req.extra)
+        kwargs.update(req.proxy)  # LiteLLM reads its own features from top-level keys
 
         start = self._clock.monotonic_ms()
         ttft: float | None = None
@@ -241,7 +254,7 @@ class LiteLLMGateway:
                         if choice.get("finish_reason"):
                             finish = choice["finish_reason"]
         except httpx.TimeoutException as exc:
-            raise TransportError(f"{path}: timeout: {exc}") from exc
+            raise TransportError(f"{path}: timeout: {exc}", timeout=True) from exc
         except httpx.TransportError as exc:
             raise TransportError(f"{path}: connection error: {exc}") from exc
         latency = self._clock.monotonic_ms() - start
@@ -261,6 +274,8 @@ class LiteLLMGateway:
             system_fingerprint=fingerprint,
             gateway_cost_usd=_cost(headers),
             cache_hit=_cache_hit(headers),
+            attempted_fallbacks=_int_header(headers, FALLBACKS_HEADER),
+            deployment_id=headers.get(DEPLOYMENT_HEADER) or None,
         )
 
     async def embed(self, texts: Sequence[str], *, alias: str) -> EmbedResult:
@@ -290,7 +305,7 @@ class LiteLLMGateway:
         transport = _status_error(path, resp)
         if transport is not None:
             raise transport
-        raise GatewayRequestError(f"{path}: HTTP {resp.status_code}: {resp.text[:500]}")
+        raise GatewayRequestError(path, resp.status_code, resp.text)
 
     async def _raise_if_quota_exhausted(self, path: str, resp: httpx.Response) -> None:
         """A 429 is pacing (retried) unless Go's allowance is spent: the body says so, or
@@ -309,7 +324,7 @@ class LiteLLMGateway:
         try:
             resp = await self._http.post(f"{self._base}{path}", json=payload, headers=self._auth())
         except httpx.TimeoutException as exc:
-            raise TransportError(f"{path}: timeout: {exc}") from exc
+            raise TransportError(f"{path}: timeout: {exc}", timeout=True) from exc
         except httpx.TransportError as exc:
             raise TransportError(f"{path}: connection error: {exc}") from exc
         if resp.status_code >= 400:

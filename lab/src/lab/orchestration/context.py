@@ -15,6 +15,14 @@ from typing import TYPE_CHECKING, Any, Literal
 from lab.domain.budget import Abort, budget_decision
 from lab.domain.config import ConfigError, ModelsConfig
 from lab.domain.cost import PricingMissingError, call_cost, price_of
+from lab.domain.gateway import (
+    MESSAGE_LIMIT,
+    NO_EXPECTATIONS,
+    GatewayExpectations,
+    cache_namespace,
+    classify_gateway_error,
+    requested_namespace,
+)
 from lab.domain.hashing import request_hash
 from lab.domain.types import (
     JSON,
@@ -26,6 +34,7 @@ from lab.domain.types import (
     ChatRequest,
     ChatResult,
     EmbedResult,
+    GatewayError,
     Message,
     Mode,
     PricingTable,
@@ -42,10 +51,13 @@ from lab.ports import (
     Clock,
     DatasetFetcher,
     EmbeddingBackend,
+    FatalGatewayError,
+    GatewayHttpError,
     KeywordIndex,
     RerankBackend,
     SpanHandle,
     SpendLedger,
+    TransportError,
     VectorStoreFactory,
 )
 
@@ -332,11 +344,58 @@ class MeteredGateway(_Meter):
 
     async def _complete(self, req: ChatRequest) -> ChatResult:
         self._exclude(await self._m.limiter.acquire(req.alias))
-        started = self._m.clock.monotonic_ms()
-        offset = self._offset(started)
+        offset = self._offset(self._m.clock.monotonic_ms())
         attempted = await self._call(req)
         self._exclude(attempted.excluded_ms)
-        result = attempted.value
+        self._record_chat(req, attempted.value, offset, attempted.attempts)
+        return attempted.value
+
+    async def try_complete(self, req: ChatRequest) -> ChatResult | GatewayError:
+        """One attempt, no lab retries; a failed call is recorded and returned as data."""
+        self._allow(req.role)
+        return await self._guarded(lambda: self._try_complete(req))
+
+    async def _try_complete(self, req: ChatRequest) -> ChatResult | GatewayError:
+        self._exclude(await self._m.limiter.acquire(req.alias))
+        started = self._m.clock.monotonic_ms()
+        offset = self._offset(started)
+        try:
+            result = await self._inner.complete(req)
+        except FatalGatewayError:
+            raise
+        except (TransportError, GatewayHttpError) as exc:
+            if isinstance(exc, TransportError):
+                kind = classify_gateway_error(exc.status, str(exc), timeout=exc.timeout)
+            else:
+                kind = classify_gateway_error(exc.status, exc.body)
+            error = GatewayError(
+                kind=kind,
+                status=exc.status,
+                message=str(exc)[:MESSAGE_LIMIT],
+                latency_ms=round(self._m.clock.monotonic_ms() - started, 3),
+            )
+        else:
+            self._record_chat(req, result, offset, 1)
+            return result
+        record = CallRecord(
+            kind="chat",
+            role=req.role,
+            alias=req.alias,
+            upstream_model=self._expected(req.alias) or req.alias,
+            usage=Usage(),
+            latency_ms=error.latency_ms,
+            offset_ms=offset,
+            request_hash=request_hash(req),
+            covered=req.expect,
+            cache_namespace=requested_namespace(req.proxy),
+            error=error,
+        )
+        self._record(record, 0.0)
+        return error
+
+    def _record_chat(
+        self, req: ChatRequest, result: ChatResult, offset: float, attempts: int
+    ) -> None:
         record = CallRecord(
             kind="chat",
             role=req.role,
@@ -347,12 +406,23 @@ class MeteredGateway(_Meter):
             latency_ms=result.latency_ms,
             offset_ms=offset,
             finish_reason=result.finish_reason,
-            transport_attempts=attempted.attempts,
+            transport_attempts=attempts,
             request_hash=request_hash(req),
             gateway_cost_usd=result.gateway_cost_usd,
             cache_hit=result.cache_hit,
+            covered=req.expect,
+            attempted_fallbacks=result.attempted_fallbacks,
+            deployment_id=result.deployment_id,
+            cache_namespace=requested_namespace(req.proxy),
         )
-        usd = self._m.budget.price(result.upstream_model, result.usage, self._expected(req.alias))
+        # A cache hit costs nothing; its echoed usage stays on the record for diagnostics.
+        usd = (
+            0.0
+            if result.cache_hit
+            else self._m.budget.price(
+                result.upstream_model, result.usage, self._expected(req.alias)
+            )
+        )
         self._record(record, usd)
         span = _STAGE_SPAN.get() or self._m.span
         if self._m.generations_from_lab and span is not None:
@@ -366,7 +436,6 @@ class MeteredGateway(_Meter):
                 input=[m.model_dump(mode="json") for m in req.messages],
                 output=result.content,
             )
-        return result
 
     async def _call(self, req: ChatRequest) -> Attempted[ChatResult]:
         return await with_retries(
@@ -531,6 +600,8 @@ class RunContext:
         today: dt.date,
         recorder: SampleRecorder,
         clock: Clock,
+        expectations: GatewayExpectations = NO_EXPECTATIONS,
+        config_hash: str = "",
     ) -> None:
         self.llm = llm
         self._embedder = embedder
@@ -544,6 +615,8 @@ class RunContext:
         self._defaults = defaults
         self._recorder = recorder
         self._clock = clock
+        self._expectations = expectations
+        self._config_hash = config_hash
 
     @asynccontextmanager
     async def stage(
@@ -611,7 +684,12 @@ class RunContext:
         temperature: float | None = None,
         max_tokens: int | None = None,
         extra: Mapping[str, JSON] | None = None,
+        proxy: Mapping[str, JSON] | None = None,
+        expect: bool = False,
     ) -> ChatRequest:
+        """`proxy`: LiteLLM features as top-level body keys (`cache`, `disable_fallbacks`,
+        `guardrails`, `metadata`, `tags`). `expect=True`: the call is covered by the variant's
+        gateway expectations (lesson 8) and may go only to a `[gateway_demo]` alias."""
         alias = self.model(role)
         return ChatRequest(
             role=role,
@@ -624,10 +702,42 @@ class RunContext:
             seed=self._defaults.seed if self.supports(role, "supports_seed") else None,
             max_tokens=max_tokens or self._defaults.max_tokens,
             extra=merge_extras(alias, self._models, extra),
+            proxy=self._proxy(alias, proxy, expect),
+            expect=expect,
         )
+
+    def _proxy(self, alias: str, proxy: Mapping[str, JSON] | None, expect: bool) -> dict[str, JSON]:
+        body = dict(proxy or {})
+        if expect:
+            demo = self._models.gateway_demo.aliases
+            if self._expectations.is_default:
+                raise ConfigError("expect=True needs GatewayExpectations on the variant")
+            if alias not in demo:
+                raise ConfigError(
+                    f"a covered call (expect=True) went to {alias}; covered calls may only use"
+                    f" the [gateway_demo] aliases in models.toml ({', '.join(demo) or 'none'})"
+                )
+        if requested_namespace(body) is not None:
+            raise ConfigError("proxy.cache.namespace is set by the lab, not by the variant")
+        cache = body.get("cache")
+        if expect and self._expectations.cache and isinstance(cache, dict):
+            body["cache"] = {**cache, "namespace": cache_namespace(self._config_hash)}
+        return body
 
     async def chat(self, role: str, messages: Sequence[Message], **kwargs: Any) -> ChatResult:
         return await self.llm.complete(self.request(role, messages, **kwargs))
+
+    async def try_chat(
+        self, role: str, messages: Sequence[Message], **kwargs: Any
+    ) -> ChatResult | GatewayError:
+        """Lesson 8: one attempt, covered by the variant's expectations; a connection error,
+        timeout, 5xx or guardrail block comes back as a `GatewayError` (recorded, cost 0, the
+        sample stays `ok`) instead of being retried or raised."""
+        if not self._expectations.errors_as_data:
+            raise ConfigError(
+                "ctx.try_chat needs GatewayExpectations(errors_as_data=True) on the variant"
+            )
+        return await self.llm.try_complete(self.request(role, messages, expect=True, **kwargs))
 
     def chat_model(self, role: str = "generator", **model_kwargs: Any) -> BaseChatModel:
         """A LangChain chat model whose calls go through this context's metered gateway."""

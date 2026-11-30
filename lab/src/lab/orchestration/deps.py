@@ -11,9 +11,16 @@ from typing import Any
 from lab.adapters.fake_gateway import FakeReranker, HashEmbedder
 from lab.adapters.langfuse_tracer import NoopTracer
 from lab.domain.config import ConfigError, LabConfig, ModelsConfig
+from lab.domain.gateway import NO_EXPECTATIONS, GatewayExpectations
 from lab.domain.hashing import config_hash
 from lab.domain.types import Mode, PricingTable, RunConfig, RunKey
-from lab.lesson_api import LessonModule, Variant, source_digest
+from lab.lesson_api import (
+    LessonModule,
+    Variant,
+    expectations_of,
+    source_digest,
+    strata_of,
+)
 from lab.ports import (
     ChatGateway,
     Clock,
@@ -87,6 +94,8 @@ class VariantPlan:
     config: RunConfig
     key: RunKey
     digest: str
+    expectations: GatewayExpectations = NO_EXPECTATIONS
+    strata: frozenset[str] | None = None
 
 
 def lesson_roles(lesson: LessonModule[Any, Any, Any], models: ModelsConfig) -> dict[str, str]:
@@ -118,13 +127,21 @@ def plan_variants(
     for variant in lesson.variants:
         if variant.id not in wanted:
             continue
+        expectations = expectations_of(variant, deps.models.gateway_demo.aliases)
+        strata = strata_of(variant)
+        try:
+            variant_upstreams = upstreams | deps.models.expected_upstreams(
+                set(expectations.fallback_to)
+            )
+        except KeyError as exc:
+            raise ConfigError(f"{variant.id} fallback_to: {exc}") from exc
         config = RunConfig(
             lesson_id=lesson.id,
             variant_id=variant.id,
             variant_version=variant.version,
             variant_params=dict(variant.params),
             roles=roles,
-            upstreams=upstreams,
+            upstreams=variant_upstreams,
             dataset_revision=lesson.dataset.info.revision,
             sample_seed=lesson.sample_seed,
             stratify=lesson.stratify,
@@ -136,6 +153,8 @@ def plan_variants(
             prepare_version=lesson.prepare_version,
             measurement_version=MEASUREMENT_VERSION,
             alias_extras=deps.models.alias_extras(set(roles.values())),
+            gateway=expectations.config(),
+            strata=sorted(strata) if strata is not None else None,
         )
         h = config_hash(config)
         plans.append(
@@ -144,6 +163,8 @@ def plan_variants(
                 config=config,
                 key=RunKey(lesson_id=lesson.id, variant_id=variant.id, config_hash=h),
                 digest=source_digest(variant),
+                expectations=expectations,
+                strata=strata,
             )
         )
     return plans

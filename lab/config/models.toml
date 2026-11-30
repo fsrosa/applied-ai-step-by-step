@@ -60,12 +60,20 @@ dimensions = 1024
 [aliases.rerank]
 expected_upstream = "BAAI/bge-reranker-base"
 
-# Lesson 8 only (variants declare gateway_features = {"fallback"}).
+# Lesson 8 only. Variants reach them through covered calls (ctx.chat(..., expect=True)) and
+# declare GatewayExpectations; every other alias keeps strict E11/E12.
+[gateway_demo]
+aliases = ["chat-resilient", "demo-broken-primary", "demo-slow-primary"]
+
 [aliases.chat-resilient]
 expected_upstream = "deepseek-v4.1-flash"
 reasoning = "off"
 
 [aliases.demo-broken-primary]
+expected_upstream = "deepseek-v4.1-flash"
+reasoning = "off"
+
+[aliases.demo-slow-primary]
 expected_upstream = "deepseek-v4.1-flash"
 reasoning = "off"
 

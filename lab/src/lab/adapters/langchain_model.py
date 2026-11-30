@@ -22,7 +22,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableMap, RunnablePassthrough
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from lab.domain.types import JSON, Message, ToolCall, ToolSpec
 from lab.domain.types import ChatResult as GatewayResult
@@ -123,6 +123,8 @@ class GatewayChatModel(BaseChatModel):
     role: str = "generator"
     temperature: float | None = None
     max_tokens: int | None = None
+    proxy: dict[str, Any] = Field(default_factory=dict)
+    expect: bool = False
 
     @property
     def _llm_type(self) -> str:
@@ -154,6 +156,8 @@ class GatewayChatModel(BaseChatModel):
             response_format=kwargs.get("response_format"),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            proxy=kwargs.get("proxy", self.proxy),
+            expect=self.expect,
         )
         result = await ctx.llm.complete(req)
         return ChatResult(generations=[ChatGeneration(message=to_ai_message(result))])

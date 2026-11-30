@@ -44,6 +44,7 @@ __all__ = [
     "DatasetSourceBackend",
     "EmbeddingBackend",
     "FatalGatewayError",
+    "GatewayHttpError",
     "GitInfo",
     "Hit",
     "KeywordDoc",
@@ -65,11 +66,30 @@ __all__ = [
 
 
 class TransportError(Exception):
-    """A retryable transport failure: 429, 5xx, connection error, timeout, missing usage."""
+    """A retryable transport failure: 429, 5xx, connection error, timeout, missing usage.
+    `status` is the HTTP status when there was an answer; `timeout` marks a timeout."""
 
-    def __init__(self, message: str, *, retry_after_s: float | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_s: float | None = None,
+        status: int | None = None,
+        timeout: bool = False,
+    ) -> None:
         super().__init__(message)
         self.retry_after_s = retry_after_s
+        self.status = status
+        self.timeout = timeout
+
+
+class GatewayHttpError(RuntimeError):
+    """A 4xx answer (bad request, auth, unknown alias, guardrail block): not retried."""
+
+    def __init__(self, path: str, status: int, body: str) -> None:
+        super().__init__(f"{path}: HTTP {status}: {body[:500]}")
+        self.status = status
+        self.body = body
 
 
 class FatalGatewayError(Exception):

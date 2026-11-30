@@ -86,6 +86,7 @@ class FakeGateway:
             latency_ms=latency,
             upstream_model=reply.upstream_model or self.upstreams.get(req.alias, req.alias),
             cache_hit=reply.cache_hit,
+            attempted_fallbacks=reply.attempted_fallbacks,
         )
 
     def _next(self, req: ChatRequest) -> FakeReply | str:

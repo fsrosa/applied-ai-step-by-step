@@ -40,6 +40,9 @@ def price_of(pricing: PricingTable, model: str) -> Price:
 
 
 def record_cost(call: CallRecord, pricing: PricingTable) -> float:
+    """A gateway cache hit and a failed call kept as data cost nothing."""
+    if call.cache_hit or call.error is not None:
+        return 0.0
     return call_cost(call.usage, price_of(pricing, call.upstream_model))
 
 

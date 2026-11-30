@@ -78,7 +78,7 @@ def load_results(
         )
         found += staleness_issues(plan.variant.id, manifest, plan.digest, allow=opts.allow_stale)
         found += run_health_issues(plan.variant.id, selected, thresholds)
-        found += gateway_issues(plan.variant.id, manifest, selected, plan.variant.gateway_features)
+        found += gateway_issues(plan.variant.id, manifest, selected, plan.expectations)
         found += pricing_issues(plan.variant.id, selected, deps.pricing)
         loaded[plan.variant.id] = (plan, manifest, selected)
     found += commit_issues(
@@ -110,7 +110,14 @@ def load_results(
         manifests,
         models_used([r for _, _, rs in loaded.values() for r in rs], manifests, lesson.roles),
         [dataset],
-        _notes(lesson, measured, deps, opts, found),
+        [
+            *_notes(lesson, measured, deps, opts, found),
+            *(
+                f"{v}: {p.expectations.note}"
+                for v, (p, _, _) in loaded.items()
+                if p.expectations.note
+            ),
+        ],
     )
     results = LessonResults(
         lesson_id=lesson.id,

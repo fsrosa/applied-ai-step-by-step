@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import inspect
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from lab.domain.aggregate import AggregationContext, MetricSpec
 from lab.domain.config import ConfigError
+from lab.domain.gateway import NO_EXPECTATIONS, GatewayExpectations
 from lab.domain.types import (
     JSON,
     ChatRequest,
@@ -47,6 +48,7 @@ __all__ = [
     "DatasetSource",
     "FakeReply",
     "FnVariant",
+    "GatewayExpectations",
     "GatewayFeature",
     "InlineDataset",
     "LessonModule",
@@ -58,6 +60,7 @@ __all__ = [
     "Sample",
     "SampleRecord",
     "Scores",
+    "Slice",
     "ToolCall",
     "ToolSpec",
     "Usage",
@@ -104,6 +107,28 @@ class InlineDataset[S: Sample]:
 
     async def load(self, fetcher: DatasetFetcher) -> Sequence[S]:
         return self.samples
+
+
+def expectations_of(
+    variant: Variant[Any, Any, Any], demo_aliases: Collection[str] = ()
+) -> GatewayExpectations:
+    """The variant's expectations; the deprecated `gateway_features` maps `fallback` to every
+    demo alias and `cache` to `cache=True`."""
+    declared = getattr(variant, "gateway", None)
+    if isinstance(declared, GatewayExpectations) and not declared.is_default:
+        return declared
+    features = frozenset(getattr(variant, "gateway_features", frozenset()))
+    if not features:
+        return GatewayExpectations()
+    return GatewayExpectations(
+        fallback_to=frozenset(demo_aliases) if "fallback" in features else frozenset(),
+        cache="cache" in features,
+    )
+
+
+def strata_of(variant: Variant[Any, Any, Any]) -> frozenset[str] | None:
+    strata = getattr(variant, "strata", None)
+    return frozenset(strata) if strata is not None else None
 
 
 @dataclass(frozen=True)
@@ -156,8 +181,10 @@ class FnVariant[S: Sample, O: BaseModel, R]:
     fn: Callable[[S, RunContext, R], Awaitable[O]]
     params: Mapping[str, JSON] = field(default_factory=dict)
     expected_calls: float = 1.0
-    gateway_features: frozenset[GatewayFeature] = frozenset()
+    gateway_features: frozenset[GatewayFeature] = frozenset()  # deprecated: use `gateway`
     estimate_fn: Callable[[S], Sequence[CallEstimate]] | None = None
+    gateway: GatewayExpectations = NO_EXPECTATIONS
+    strata: frozenset[str] | None = None  # None: every stratum; else only samples in these
 
     async def run(self, sample: S, ctx: RunContext, resources: R) -> O:
         return await self.fn(sample, ctx, resources)
