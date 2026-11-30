@@ -344,7 +344,8 @@ services:
       timeout: 5s
       retries: 6
       start_period: 120s
-    deploy: { resources: { limits: { memory: 4g } } }
+    # Forced OCR on ViDoRe's 114-page manual peaks above the earlier 4 GiB cap.
+    deploy: { resources: { limits: { memory: 8g } } }
 
 networks:
   applied-ai:

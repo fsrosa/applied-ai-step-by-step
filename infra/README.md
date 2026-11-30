@@ -134,7 +134,7 @@ Facts checked on the running server (pre-flight P4):
 | langfuse-redis | 256 MiB | 13 MiB |
 | litellm-cache | 128 MiB | 12 MiB |
 | **Total** | **≈ 11.4 GiB ceiling** | **≈ 5.5 GiB** |
-| docling (profile `ocr`) | 4 GiB | 0.85 GiB idle, 2.0 GiB peak while converting |
+| docling (profile `ocr`) | 8 GiB | 0.85 GiB idle; peaks past 4 GiB on 100+ page forced OCR |
 
 - After the infra-extensions smoke run (128-document rerank batches included), `tei-rerank` held 1.92 GiB, unchanged by `--max-client-batch-size 128`. `langfuse-clickhouse` had grown to 1.87 GiB of its 2 GiB limit: watch it if traces pile up. With Docling converting, the whole stack peaks at about 8.5 GiB.
 
