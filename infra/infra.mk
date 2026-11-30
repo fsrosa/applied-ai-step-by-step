@@ -55,7 +55,7 @@ infra-smoke: ## end-to-end smoke test (provider checks SKIP without OPENCODE_API
 	@$(INFRA_PY)
 
 infra-test: ## unit tests for the infra toolkit
-	uv run --no-project --python 3.12 --with pytest pytest -q -p no:cacheprovider -o pythonpath=infra infra/tests
+	uv run --no-project --python 3.12 --with pytest pytest -q -p no:cacheprovider -o "pythonpath=infra infra/litellm/guardrails" infra/tests
 
 infra-config: ## validate compose interpolation against .env (CI-safe, no daemon)
 	$(INFRA_COMPOSE) config -q
