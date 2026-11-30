@@ -38,4 +38,7 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
 - **Metric rounding:** displayed numbers round the **decimal representation** half-up (so `1150 ms → 1.2 s`, `2650 ms → 2.7 s`), identically in Python (`format_value`) and TS, pinned by `contract/fixtures/format-vectors.json`.
 - **Contract additions accepted:** `CatalogEntry.summary: str | None`; inline Markdown test vectors fixture shared by Python and TS; §5 wording clarifications from the site plan. Layout lint (link through a third entity) as a warning-level check only.
 - **Step URLs:** `?step=<id>` with `replaceState` (as in the site plan).
+- **Inline Markdown grammar** is the one in contract spec §2.7 (flat tokens, backslash escapes, no nesting, unmatched markers literal). The site's TS tokenizer must match `contract/fixtures/markdown-vectors.json`; the site plan's nested-formatting proposal is superseded.
+- **Formatting in TS** must follow contract spec §5.4 (string-based half-up, never `toFixed`) and pass `contract/fixtures/format-vectors.json`.
+- **Contract issues have severity.** The lab's export must fail only on `issue.is_error`; warnings (e.g. `link_crosses_entity`) are printed and should be fixed in authored layouts before publishing.
 - **Docker Desktop memory:** must be ≥ 10 GiB before running the full stack (user action).
