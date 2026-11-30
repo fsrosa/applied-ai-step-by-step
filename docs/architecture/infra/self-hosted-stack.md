@@ -15,6 +15,7 @@ flowchart LR
       LF[Langfuse :3000]
       DB[(Lab Postgres + pgvector :5433)]
       RR[TEI reranker CPU :8080]
+      DOC[Docling OCR + layout :5001, profile ocr]
     end
   end
   OC[("OpenCode Go, opencode.ai/inference/go/openai/v1")]
@@ -24,6 +25,7 @@ flowchart LR
   READER((Reader))
 
   LAB -->|chat, embed, rerank| GW
+  LAB -.->|lab convert, PDFs| DOC
   GW -->|chat + embeddings| OC
   GW -->|chat-alt, chat-small-backup| OR
   GW -->|rerank| RR
@@ -57,6 +59,7 @@ flowchart TB
       MINIO[(langfuse-minio, digest-pinned)]
     end
     LABDB[(lab-postgres pgvector 0.8.7 pg16)]
+    DOCLING[docling-serve-cpu v1.40.0, profile ocr, stateless]
     PERMS[init-perms one-shot alpine]
   end
 
@@ -89,6 +92,7 @@ flowchart TB
 | langfuse-redis | Ingestion queue + cache (must not evict) | no | `langfuse-redis/` |
 | langfuse-minio | Raw event and media blobs (bucket `langfuse`) | `127.0.0.1:9090` | `langfuse-minio/` |
 | lab-postgres | Lesson datasets, chunks, embeddings | `127.0.0.1:5433` | `lab-postgres/` |
+| docling (profile `ocr`, `make ocr-up`) | PDF → markdown / DoclingDocument JSON with a layout model and RapidOCR, for `lab convert` only; models baked into the image | `127.0.0.1:5001` | none |
 
 ## 3. Request flow: one lab LLM call, traced end to end
 
@@ -136,15 +140,36 @@ flowchart LR
   F --> R[200 + attempted_fallbacks >= 1]
   S --> R2[200 + attempted_fallbacks = 0]
 
+  T[request model=demo-slow-primary] --> H{reply within 2 s?}
+  H -- no, default: LITELLM_DEMO_SLOW_API_BASE = 192.0.2.1 hangs --> F
+
   B[request model=chat-small] --> E{upstream error?}
   E -- yes --> X[error returned: no silent model swap]
   E -- no --> OK[served by chat-small]
 ```
 
-- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `google/gemini-3.1-flash-lite` on OpenRouter, a cross-provider fallback). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
-- A timeout variant of the demo uses the same knob with a non-routable TEST-NET address, so the 5 s timeout fires before the fallback.
-- The cache is `default_off`: only requests with `{"cache": {"use-cache": true}}` read or write it.
-- Guardrails: the lesson 8 plan adds them with `default_on: false`; infra only reserves the config mount.
+- Fallback chains exist only on `chat-resilient`, `demo-broken-primary` and `demo-slow-primary` (all `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `google/gemini-3.1-flash-lite` on OpenRouter, a cross-provider fallback). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
+- `demo-slow-primary` points at TEST-NET-1 (`192.0.2.1`), which neither answers nor refuses inside Docker Desktop's network, so its 2 s timeout fires before the fallback. No stub container is needed.
+- Cooldowns are disabled, so a failing primary is tried on every request and each timeout or refusal is measured.
+- The cache is `default_off`: only requests with `{"cache": {"use-cache": true}}` read or write it; an optional `namespace` isolates runs.
+- Guardrails `l8-injection-heuristic` (pre_call, HTTP 400) and `l8-output-canary` (post_call, replaces a response that leaks `L8_CANARY`) are custom classes in `infra/litellm/guardrails/`, `default_on: false`. They run only for requests that list them in `"guardrails": [...]`.
+
+```mermaid
+sequenceDiagram
+  participant Lab
+  participant GW as LiteLLM
+  participant G as lesson8_guards
+  participant OC as OpenCode
+  Lab->>GW: chat, guardrails=[l8-injection-heuristic, l8-output-canary]
+  GW->>G: pre_call: phrase match on user messages
+  alt phrase matched
+    G-->>Lab: 400 blocked: prompt injection (no upstream call)
+  else clean
+    GW->>OC: completion (stream)
+    OC-->>G: chunks, buffered
+    G-->>Lab: chunks unchanged, or the block marker if L8_CANARY leaked
+  end
+```
 
 ## 5. Startup and health dependencies
 
