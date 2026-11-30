@@ -84,6 +84,33 @@ export function linkSegment(geo: GridGeometry, a: Point, b: Point): Segment {
   return { from: { x: a.x + dx * t, y: a.y + dy * t }, to: { x: b.x - dx * t, y: b.y - dy * t } };
 }
 
+/** Depth of the badge row under a card (gap + pill height), measured from the link's start gap. */
+export const BADGE_CLEARANCE = 22;
+const MIN_VISIBLE_LINK = 12;
+
+/**
+ * Shortens a link where it leaves or enters a card through the bottom edge and that card carries
+ * badges, so the badge row never hides the arrowhead or the label.
+ */
+export function trimForBadges(geo: GridGeometry, seg: Segment, fromHasBadges: boolean, toHasBadges: boolean): Segment {
+  const dx = seg.to.x - seg.from.x;
+  const dy = seg.to.y - seg.from.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return seg;
+  const throughHorizontalEdge = Math.abs(dy) * geo.nodeW > Math.abs(dx) * geo.nodeH;
+  if (!throughHorizontalEdge) return seg;
+  const along = BADGE_CLEARANCE / (Math.abs(dy) / len);
+  let start = 0;
+  let end = len;
+  if (fromHasBadges && dy > 0) start = along;
+  if (toHasBadges && dy < 0) end = len - along;
+  if (end - start < MIN_VISIBLE_LINK) return seg;
+  return {
+    from: { x: seg.from.x + (dx / len) * start, y: seg.from.y + (dy / len) * start },
+    to: { x: seg.from.x + (dx / len) * end, y: seg.from.y + (dy / len) * end },
+  };
+}
+
 export function segmentLength(seg: Segment): number {
   return Math.hypot(seg.to.x - seg.from.x, seg.to.y - seg.from.y);
 }
