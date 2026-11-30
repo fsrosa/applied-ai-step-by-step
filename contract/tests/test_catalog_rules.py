@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from lesson_contract import Catalog, ContractViolation
 from lesson_contract import issues as codes
-from lesson_contract.rules import canonical_json
+from lesson_contract.rules import canonical_json, is_canonical
 
 
 def catalog_data() -> dict[str, Any]:
@@ -69,6 +69,25 @@ def test_a_track_needs_at_least_one_lesson() -> None:
     data["tracks"][1]["lessons"] = []
     with pytest.raises(ValidationError):
         Catalog.model_validate(data)
+
+
+def test_publishing_a_lesson_writes_the_catalog_in_canonical_form() -> None:
+    text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
+    catalog = Catalog.model_validate_json(text)
+    first_track = catalog.tracks[0]
+    entry = first_track.lessons[0].model_copy(update={"status": "ready"})
+    track = first_track.model_copy(update={"lessons": [entry, *first_track.lessons[1:]]})
+    published = Catalog.model_validate(
+        {"schema_version": 1, "tracks": [track, *catalog.tracks[1:]]}
+    )
+
+    written = canonical_json(published)
+
+    assert written.endswith("}\n")
+    assert '      "lessons": [\n' in written
+    assert is_canonical(written, Catalog.model_validate_json(written))
+    assert Catalog.model_validate_json(written).tracks[0].lessons[0].status == "ready"
+    assert written.replace('"status": "ready"', '"status": "coming_soon"', 1) == text
 
 
 def test_the_v1_catalog_lists_nine_upcoming_lessons_in_four_tracks() -> None:
