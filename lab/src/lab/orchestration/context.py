@@ -1,0 +1,544 @@
+"""What a variant sees while it runs, and the metered path every paid call goes through."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import math
+import random
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from lab.domain.budget import Abort, budget_decision
+from lab.domain.config import ModelsConfig
+from lab.domain.cost import PricingMissingError, call_cost, price_of
+from lab.domain.hashing import request_hash
+from lab.domain.types import (
+    JSON,
+    JUDGE_ROLE,
+    BudgetLimits,
+    CallKind,
+    CallRecord,
+    ChatRequest,
+    ChatResult,
+    EmbedResult,
+    Message,
+    Mode,
+    PricingTable,
+    RerankResult,
+    SpendEntry,
+    SpendKind,
+    ToolSpec,
+    Usage,
+)
+from lab.orchestration.retry import Attempted, RetryPolicy, TransportExhaustedError, with_retries
+from lab.ports import (
+    ChatGateway,
+    Clock,
+    EmbeddingBackend,
+    KeywordIndex,
+    RerankBackend,
+    SpanHandle,
+    SpendLedger,
+    VectorStore,
+)
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+
+class BudgetExceededError(Exception):
+    def __init__(self, abort: Abort) -> None:
+        super().__init__(abort.reason)
+        self.abort = abort
+
+
+class BudgetTracker:
+    """Shared by every metered call of a run. Refuses a call once it would cross a cap and
+    writes each paid batch to the spend ledger (a no-op ledger in fake and replay modes)."""
+
+    def __init__(
+        self,
+        *,
+        limits: BudgetLimits,
+        ledger: SpendLedger,
+        pricing: PricingTable,
+        lesson_id: str,
+        mode: Mode,
+        clock: Clock,
+    ) -> None:
+        self.limits = limits
+        self.ledger = ledger
+        self.pricing = pricing
+        self.lesson_id = lesson_id
+        self.mode = mode
+        self.clock = clock
+        self.ledger_total_at_start = math.fsum(e.usd for e in ledger.entries())
+        self.run_spent = 0.0
+        self.run_tokens = 0
+        self.calls = 0
+        self.stopped: Abort | None = None
+
+    @property
+    def ledger_total(self) -> float:
+        return self.ledger_total_at_start + self.run_spent
+
+    def check(self) -> None:
+        """Before a call: the next call is assumed to cost the mean of the calls so far."""
+        if self.stopped is not None:
+            raise BudgetExceededError(self.stopped)
+        mean_usd = self.run_spent / self.calls if self.calls else 0.0
+        mean_tokens = self.run_tokens // self.calls if self.calls else 0
+        decision = budget_decision(
+            mean_usd,
+            self.run_spent,
+            self.ledger_total_at_start,
+            self.limits,
+            tokens=mean_tokens,
+            run_tokens=self.run_tokens,
+        )
+        if isinstance(decision, Abort):
+            self.stopped = decision
+            raise BudgetExceededError(decision)
+
+    def stop(self, abort: Abort) -> None:
+        self.stopped = self.stopped or abort
+
+    def price(self, model: str, usage: Usage, fallback_model: str | None = None) -> float:
+        try:
+            return call_cost(usage, price_of(self.pricing, model))
+        except PricingMissingError:
+            if fallback_model is None:
+                raise
+            return call_cost(usage, price_of(self.pricing, fallback_model))
+
+    def charge(self, usd: float, tokens: int) -> None:
+        self.run_spent += usd
+        self.run_tokens += tokens
+        self.calls += 1
+
+    def ledger_batch(
+        self,
+        calls: Sequence[CallRecord],
+        *,
+        kind: SpendKind,
+        variant: str | None,
+        config_hash: str | None,
+        costs: Sequence[float],
+    ) -> None:
+        if not calls:
+            return
+        groups: dict[SpendKind, list[tuple[CallRecord, float]]] = {}
+        for c, usd in zip(calls, costs, strict=True):
+            k: SpendKind = "judge" if c.role == JUDGE_ROLE and kind == "run" else kind
+            groups.setdefault(k, []).append((c, usd))
+        self.ledger.append(
+            [
+                SpendEntry(
+                    ts=self.clock.now(),
+                    lesson=self.lesson_id,
+                    variant=variant,
+                    config_hash=config_hash,
+                    kind=k,
+                    mode=self.mode,
+                    usd=math.fsum(usd for _, usd in items),
+                    prompt_tokens=sum(c.usage.prompt_tokens for c, _ in items),
+                    completion_tokens=sum(c.usage.completion_tokens for c, _ in items),
+                    pricing_version=self.pricing.version,
+                )
+                for k, items in groups.items()
+            ]
+        )
+
+
+class RateLimiter:
+    """Per-alias request pacing from `rpm` in models.toml."""
+
+    def __init__(self, models: ModelsConfig, clock: Clock) -> None:
+        self._interval_ms = {
+            alias: 60_000 / cfg.rpm for alias, cfg in models.aliases.items() if cfg.rpm
+        }
+        self._next: dict[str, float] = {}
+        self._clock = clock
+        self._lock = asyncio.Lock()
+
+    async def acquire(self, alias: str) -> float:
+        """Waits for the alias's next slot; returns the milliseconds waited."""
+        interval = self._interval_ms.get(alias)
+        if interval is None:
+            return 0.0
+        async with self._lock:
+            now = self._clock.monotonic_ms()
+            slot = max(now, self._next.get(alias, now))
+            self._next[alias] = slot + interval
+        wait = slot - now
+        if wait > 0:
+            await self._clock.sleep(wait / 1000)
+        return wait
+
+
+@dataclass
+class SampleRecorder:
+    """Collects the calls of one (variant, sample) work item."""
+
+    started_ms: float
+    calls: list[CallRecord] = field(default_factory=list)
+    costs: list[float] = field(default_factory=list)
+    tool_calls: int = 0
+    excluded_ms: float = 0.0
+    # Set by the meters even if lesson code swallows the exception.
+    refused: bool = False
+    transport_failed: str | None = None
+
+
+@dataclass(frozen=True)
+class Metering:
+    """Everything shared by the metered wrappers of one run."""
+
+    budget: BudgetTracker
+    limiter: RateLimiter
+    retry: RetryPolicy
+    clock: Clock
+    rng: random.Random
+    models: ModelsConfig
+    span: SpanHandle | None = None
+    generations_from_lab: bool = False
+
+
+class _Meter:
+    def __init__(
+        self, metering: Metering, recorder: SampleRecorder | None, kind: SpendKind
+    ) -> None:
+        self._m = metering
+        self._recorder = recorder
+        self._kind = kind
+
+    def _record(self, record: CallRecord, usd: float) -> None:
+        budget = self._m.budget
+        budget.charge(usd, record.usage.total_tokens)
+        if self._recorder is not None:
+            self._recorder.calls.append(record)
+            self._recorder.costs.append(usd)
+        else:
+            budget.ledger_batch(
+                [record], kind=self._kind, variant=None, config_hash=None, costs=[usd]
+            )
+
+    def _offset(self, started: float) -> float:
+        """Call start relative to the sample start, in the latency frame (excluded time out)."""
+        if self._recorder is None:
+            return 0.0
+        return started - self._recorder.started_ms - self._recorder.excluded_ms
+
+    async def _guarded[T](self, call: Callable[[], Awaitable[T]]) -> T:
+        try:
+            self._m.budget.check()
+            return await call()
+        except BudgetExceededError:
+            if self._recorder is not None:
+                self._recorder.refused = True
+            raise
+        except TransportExhaustedError as exc:
+            if self._recorder is not None:
+                self._recorder.transport_failed = str(exc)
+            raise
+
+    def _exclude(self, ms: float) -> None:
+        if self._recorder is not None:
+            self._recorder.excluded_ms += ms
+
+    def _expected(self, alias: str) -> str | None:
+        cfg = self._m.models.aliases.get(alias)
+        return cfg.expected_upstream if cfg else None
+
+    def _record_simple(
+        self,
+        kind: CallKind,
+        role: str,
+        alias: str,
+        model: str,
+        usage: Usage,
+        latency_ms: float,
+        offset: float,
+        attempts: int,
+    ) -> None:
+        record = CallRecord(
+            kind=kind,
+            role=role,
+            alias=alias,
+            upstream_model=model,
+            usage=usage,
+            latency_ms=latency_ms,
+            offset_ms=offset,
+            transport_attempts=attempts,
+        )
+        self._record(record, self._m.budget.price(model, usage, self._expected(alias)))
+
+
+class MeteredGateway(_Meter):
+    """Times, prices, records and ledgers each chat call; retries transport errors with the
+    failed time excluded from latency; refuses calls once a budget cap would be crossed."""
+
+    def __init__(
+        self,
+        inner: ChatGateway,
+        metering: Metering,
+        recorder: SampleRecorder | None,
+        kind: SpendKind = "run",
+    ) -> None:
+        super().__init__(metering, recorder, kind)
+        self._inner = inner
+
+    async def complete(self, req: ChatRequest) -> ChatResult:
+        return await self._guarded(lambda: self._complete(req))
+
+    async def _complete(self, req: ChatRequest) -> ChatResult:
+        self._exclude(await self._m.limiter.acquire(req.alias))
+        started = self._m.clock.monotonic_ms()
+        offset = self._offset(started)
+        attempted = await self._call(req)
+        self._exclude(attempted.excluded_ms)
+        result = attempted.value
+        record = CallRecord(
+            kind="chat",
+            role=req.role,
+            alias=req.alias,
+            upstream_model=result.upstream_model,
+            usage=result.usage,
+            ttft_ms=result.ttft_ms,
+            latency_ms=result.latency_ms,
+            offset_ms=offset,
+            finish_reason=result.finish_reason,
+            transport_attempts=attempted.attempts,
+            request_hash=request_hash(req),
+            gateway_cost_usd=result.gateway_cost_usd,
+            cache_hit=result.cache_hit,
+        )
+        usd = self._m.budget.price(result.upstream_model, result.usage, self._expected(req.alias))
+        self._record(record, usd)
+        span = self._m.span
+        if self._m.generations_from_lab and span is not None:
+            span.generation(
+                name=f"{req.role}:{req.alias}",
+                model=result.upstream_model,
+                usage=result.usage,
+                cost_usd=usd,
+                latency_ms=result.latency_ms,
+                ttft_ms=result.ttft_ms,
+                input=[m.model_dump(mode="json") for m in req.messages],
+                output=result.content,
+            )
+        return result
+
+    async def _call(self, req: ChatRequest) -> Attempted[ChatResult]:
+        return await with_retries(
+            lambda: self._inner.complete(req), self._m.retry, self._m.clock, self._m.rng
+        )
+
+
+class MeteredEmbedder(_Meter):
+    def __init__(
+        self,
+        inner: EmbeddingBackend,
+        metering: Metering,
+        recorder: SampleRecorder | None,
+        roles: Mapping[str, str],
+        kind: SpendKind = "run",
+    ) -> None:
+        super().__init__(metering, recorder, kind)
+        self._inner = inner
+        self._roles = roles
+
+    async def embed(self, texts: Sequence[str], *, role: str = "embedder") -> EmbedResult:
+        return await self._guarded(lambda: self._embed(texts, role))
+
+    async def _embed(self, texts: Sequence[str], role: str) -> EmbedResult:
+        alias = self._roles[role]
+        self._exclude(await self._m.limiter.acquire(alias))
+        offset = self._offset(self._m.clock.monotonic_ms())
+
+        async def call() -> EmbedResult:
+            return await self._inner.embed(texts, alias=alias)
+
+        attempted = await with_retries(call, self._m.retry, self._m.clock, self._m.rng)
+        self._exclude(attempted.excluded_ms)
+        result = attempted.value
+        self._record_simple(
+            "embed",
+            role,
+            alias,
+            result.upstream_model,
+            result.usage,
+            result.latency_ms,
+            offset,
+            attempted.attempts,
+        )
+        return result
+
+
+class MeteredReranker(_Meter):
+    def __init__(
+        self,
+        inner: RerankBackend,
+        metering: Metering,
+        recorder: SampleRecorder | None,
+        roles: Mapping[str, str],
+        kind: SpendKind = "run",
+    ) -> None:
+        super().__init__(metering, recorder, kind)
+        self._inner = inner
+        self._roles = roles
+
+    async def rerank(
+        self, query: str, docs: Sequence[str], top_n: int, *, role: str = "reranker"
+    ) -> RerankResult:
+        return await self._guarded(lambda: self._rerank(query, docs, top_n, role))
+
+    async def _rerank(self, query: str, docs: Sequence[str], top_n: int, role: str) -> RerankResult:
+        alias = self._roles[role]
+        self._exclude(await self._m.limiter.acquire(alias))
+        offset = self._offset(self._m.clock.monotonic_ms())
+
+        async def call() -> RerankResult:
+            return await self._inner.rerank(query, docs, top_n, alias=alias)
+
+        attempted = await with_retries(call, self._m.retry, self._m.clock, self._m.rng)
+        self._exclude(attempted.excluded_ms)
+        result = attempted.value
+        self._record_simple(
+            "rerank",
+            role,
+            alias,
+            result.upstream_model,
+            result.usage,
+            result.latency_ms,
+            offset,
+            attempted.attempts,
+        )
+        return result
+
+
+class ToolMeter:
+    """Counts tool executions for `tool_calls_per_task`."""
+
+    def __init__(self, recorder: SampleRecorder) -> None:
+        self._recorder = recorder
+
+    def record(self, name: str, n: int = 1) -> None:
+        self._recorder.tool_calls += n
+
+    def langchain_callback(self) -> Any:
+        from lab.adapters.langchain_model import ToolMeteringCallback
+
+        return ToolMeteringCallback(self)
+
+
+@dataclass(frozen=True)
+class RequestDefaults:
+    temperature: float
+    seed: int
+    max_tokens: int | None
+
+
+class RunContext:
+    """What a variant sees for one sample. All I/O goes through it."""
+
+    def __init__(
+        self,
+        *,
+        llm: MeteredGateway,
+        embedder: MeteredEmbedder | None,
+        reranker: MeteredReranker | None,
+        tools: ToolMeter,
+        span: SpanHandle,
+        roles: Mapping[str, str],
+        models: ModelsConfig,
+        defaults: RequestDefaults,
+        today: dt.date,
+    ) -> None:
+        self.llm = llm
+        self._embedder = embedder
+        self.reranker = reranker
+        self.tools = tools
+        self.span = span
+        self.today = today
+        self.seed = defaults.seed
+        self._roles = roles
+        self._models = models
+        self._defaults = defaults
+
+    @property
+    def embedder(self) -> MeteredEmbedder:
+        if self._embedder is None:
+            raise RuntimeError("this lesson has no 'embedder' role configured")
+        return self._embedder
+
+    def model(self, role: str) -> str:
+        """The gateway alias for a role. Lessons never hard-code aliases."""
+        try:
+            return self._roles[role]
+        except KeyError:
+            raise KeyError(f"role '{role}' is not in the lesson's roles") from None
+
+    def supports(self, role: str, capability: str) -> bool:
+        cfg = self._models.aliases.get(self.model(role))
+        return bool(cfg and getattr(cfg, capability, False))
+
+    def request(
+        self,
+        role: str,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] = (),
+        tool_choice: str | None = None,
+        response_format: JSON = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        extra: Mapping[str, JSON] | None = None,
+    ) -> ChatRequest:
+        return ChatRequest(
+            role=role,
+            alias=self.model(role),
+            messages=tuple(messages),
+            tools=tuple(tools),
+            tool_choice=tool_choice,
+            response_format=response_format,
+            temperature=self._defaults.temperature if temperature is None else temperature,
+            seed=self._defaults.seed if self.supports(role, "supports_seed") else None,
+            max_tokens=max_tokens or self._defaults.max_tokens,
+            extra=dict(extra or {}),
+        )
+
+    async def chat(self, role: str, messages: Sequence[Message], **kwargs: Any) -> ChatResult:
+        return await self.llm.complete(self.request(role, messages, **kwargs))
+
+    def chat_model(self, role: str = "generator", **model_kwargs: Any) -> BaseChatModel:
+        """A LangChain chat model whose calls go through this context's metered gateway."""
+        from lab.adapters.langchain_model import GatewayChatModel
+
+        return GatewayChatModel(context=self, role=role, **model_kwargs)
+
+
+@dataclass
+class ArtifactCache:
+    """Directory for `prepare` outputs, keyed by (lesson, prepare_version, dataset revision)."""
+
+    directory: Any  # pathlib.Path
+
+    def path(self, name: str) -> Any:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        return self.directory / name
+
+
+@dataclass
+class PrepareContext:
+    """For one-off setup: indexing a corpus, embedding a tool catalog. Calls are metered under
+    the `prepare` spend kind: counted in the budget, not in step metrics."""
+
+    llm: MeteredGateway
+    embedder: MeteredEmbedder | None
+    vector_store: Callable[[str, int], VectorStore]
+    keyword_index: Callable[[], KeywordIndex]
+    artifacts: ArtifactCache
+    roles: Mapping[str, str]

@@ -1,0 +1,204 @@
+"""Ports: everything the orchestration needs from the outside world (spec §4.3)."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+from lesson_contract import Catalog, Issue, Lesson
+
+from lab.domain.types import (
+    JSON,
+    ChatRequest,
+    ChatResult,
+    EmbedResult,
+    RerankResult,
+    RunKey,
+    RunManifest,
+    SampleRecord,
+    SpendEntry,
+    Usage,
+)
+
+if TYPE_CHECKING:
+    from lab.lesson_api import DatasetInfo
+
+__all__ = [
+    "ChatGateway",
+    "ChatRequest",
+    "ChatResult",
+    "Clock",
+    "ContractIO",
+    "DatasetFetcher",
+    "EmbeddingBackend",
+    "GitInfo",
+    "Hit",
+    "KeywordDoc",
+    "KeywordIndex",
+    "ModelInfo",
+    "RerankBackend",
+    "ResultStore",
+    "SpanHandle",
+    "SpendLedger",
+    "TokenCounter",
+    "Tracer",
+    "TransportError",
+    "VectorItem",
+    "VectorStore",
+]
+
+
+class TransportError(Exception):
+    """A retryable transport failure: 429, 5xx, connection error, timeout, missing usage."""
+
+    def __init__(self, message: str, *, retry_after_s: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
+class ChatGateway(Protocol):
+    async def complete(self, req: ChatRequest) -> ChatResult: ...
+
+
+class EmbeddingBackend(Protocol):
+    async def embed(self, texts: Sequence[str], *, alias: str) -> EmbedResult: ...
+
+
+class RerankBackend(Protocol):
+    async def rerank(
+        self, query: str, docs: Sequence[str], top_n: int, *, alias: str
+    ) -> RerankResult: ...
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    alias: str
+    litellm_model: str  # e.g. "openai/deepseek-v4.1-flash"
+    input_cost_per_token: float | None = None
+    output_cost_per_token: float | None = None
+
+
+@dataclass(frozen=True)
+class VectorItem:
+    id: str
+    vector: Sequence[float]
+    text: str = ""
+    metadata: Mapping[str, JSON] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Hit:
+    id: str
+    score: float
+    text: str = ""
+    metadata: Mapping[str, JSON] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class KeywordDoc:
+    id: str
+    text: str
+    metadata: Mapping[str, JSON] = field(default_factory=dict)
+
+
+class VectorStore(Protocol):
+    async def upsert(self, items: Sequence[VectorItem]) -> None: ...
+    async def search(
+        self, vector: Sequence[float], k: int, where: Mapping[str, JSON] | None = None
+    ) -> list[Hit]: ...
+
+
+class KeywordIndex(Protocol):
+    def add(self, docs: Sequence[KeywordDoc]) -> None: ...
+    def search(self, query: str, k: int) -> list[Hit]: ...
+
+
+class SpanHandle(Protocol):
+    @property
+    def trace_id(self) -> str | None: ...
+    def span(
+        self, name: str, metadata: Mapping[str, JSON] | None = None
+    ) -> AbstractContextManager[SpanHandle]: ...
+    def traceparent(self) -> str | None: ...
+    def update(
+        self, *, output: JSON = None, metadata: Mapping[str, JSON] | None = None
+    ) -> None: ...
+    def score(self, name: str, value: float | bool) -> None: ...
+    def generation(
+        self,
+        *,
+        name: str,
+        model: str,
+        usage: Usage,
+        cost_usd: float | None,
+        latency_ms: float,
+        ttft_ms: float | None,
+        input: JSON,
+        output: JSON,
+    ) -> None: ...
+
+
+class Tracer(Protocol):
+    def sample_span(
+        self,
+        *,
+        lesson: str,
+        variant: str,
+        run_id: str,
+        sample_id: str,
+        mode: str,
+        trace_seed: str,
+        metadata: Mapping[str, JSON],
+    ) -> AbstractContextManager[SpanHandle]: ...
+    def flush(self) -> None: ...
+
+
+class ResultStore(Protocol):
+    def cached_sample_ids(self, key: RunKey) -> set[str]: ...
+    def append(self, key: RunKey, records: Sequence[SampleRecord]) -> None: ...
+    def load(self, key: RunKey) -> tuple[RunManifest, list[SampleRecord]] | None: ...
+    def write_manifest(self, key: RunKey, manifest: RunManifest) -> None: ...
+    def reset(self, key: RunKey) -> None: ...
+    def run_keys(self, lesson_id: str | None = None) -> list[RunKey]: ...
+    def artifacts_dir(self, lesson_id: str, name: str) -> Path: ...
+
+
+class SpendLedger(Protocol):
+    def append(self, entries: Sequence[SpendEntry]) -> None: ...
+    def entries(self) -> list[SpendEntry]: ...
+
+
+class Clock(Protocol):
+    def fork(self) -> None: ...  # give the current task its own timeline (virtual clocks)
+    def now(self) -> dt.datetime: ...
+    def monotonic_ms(self) -> float: ...
+    async def sleep(self, seconds: float) -> None: ...
+
+
+class GitInfo(Protocol):
+    def head_commit(self) -> str | None: ...
+    def is_dirty(self) -> bool: ...
+
+
+class DatasetFetcher(Protocol):
+    async def file(self, info: DatasetInfo, filename: str) -> Path: ...
+
+
+class TokenCounter(Protocol):
+    def count(self, text: str) -> int: ...
+
+
+class ContractIO(Protocol):
+    @property
+    def lessons_dir(self) -> Path: ...
+    def read_bytes(self, name: str) -> bytes | None: ...
+    def write_bytes(self, name: str, data: bytes | None) -> None: ...
+    def write_lesson(self, lesson: Lesson) -> str: ...
+    def read_lesson(self, lesson_id: str) -> Lesson | None: ...
+    def read_catalog(self) -> Catalog: ...
+    def write_catalog(self, catalog: Catalog) -> None: ...
+    def validate(self, today: dt.date) -> list[Issue]: ...
