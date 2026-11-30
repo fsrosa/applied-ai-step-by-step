@@ -203,3 +203,15 @@ The framework is implemented in `lab/`. How to add a lesson: [`lab/README.md`](.
 - **Lesson API additions:** `LessonModule.fake_responder` (offline previews), `reference_date` (pins `ctx.today`) and `LessonResults.metrics` (chip definitions in order).
 - **Datasets** are keyed in `lab/datasets.lock.toml` by source (Hugging Face repo or URL), not by lesson, so lessons can share a dataset.
 - **Confidence intervals:** Wilson for rates, and a seeded percentile bootstrap with 500 resamples for everything else.
+
+## Extensions for lessons 1–9
+
+Plan: [`.planning/lab-extensions/`](../../../.planning/lab-extensions/). Built so far:
+
+- **OpenCode Go sessions (EXT-24).** A context variable (`ports.GATEWAY_SESSION`) carries the session id: one per sample, one for `prepare`, one for warmup, one per `lab doctor` probe. The live gateway sends it as `x-opencode-session` on chat, embed and rerank calls, with `User-Agent: applied-ai-lab/<version>`. Sessions are not hashed, so they never change a config or request hash.
+- **Allowance stop (EXT-24).** `adapters/opencode_usage.py` reads `GET /v1/usage` (pure parsing in `domain/opencode_go.py`). A live run reads it before starting; the gateway reads it on any 429. A `rate-limited` window raises `ProviderQuotaExhausted`, a `FatalGatewayError`: no retry, the run aborts with exit 2, measured samples stay cached. A 429 body that names the allowance stops without the usage read; other 429s stay retryable.
+- **Surcharge windows (EXT-24).** `pricing.toml [[surcharge_windows]]` (pure interval checks in `domain/surcharge.py`). Live runs refuse to start inside a window that applies to one of the lesson's upstream models, unless `--allow-peak`, which records `RunManifest.surcharge_window`. Estimates warn when a run's projected duration (`estimate.projected_duration_s`) crosses one.
+- **Reasoning off (EXT-1).** `AliasConfig.reasoning = "off"` per chat alias. `lab doctor --probe` makes one call per such alias and fails on any reasoning token; `lab report` diagnostics add `reasoning_tokens_per_call` and a warning.
+- **Alias extras.** `AliasConfig.extra` body keys are merged into every request to the alias (variants, warmup, doctor) and recorded in `RunConfig.alias_extras`. That field and any later additive field are dropped from the hash while they hold their default, so existing config and request hashes do not change.
+- **Prepare additions (EXT-8).** `PrepareContext.clock`, `files` (the dataset fetcher), `reranker` (metered as `prepare` spend) and `postgres_url` (live only).
+- **Dependency extras (EXT-21).** `retrieval`, `eval`, `agents`, `docs`; `make lab-sync` and `make lab-check` install them all.

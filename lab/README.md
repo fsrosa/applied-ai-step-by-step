@@ -32,6 +32,24 @@ uv run --project lab lab list          # lessons, variants, cached runs
 - Record cassettes during a live run with `--record-cassettes`. Only the first 5 samples per
   variant are kept, in `lab/tests/fixtures/cassettes/<lesson>/`.
 
+### Live runs on OpenCode Go
+
+- Every gateway call (chat, embed, rerank) carries `x-opencode-session` and
+  `User-Agent: applied-ai-lab/<version>`. The runner sets one session per sample
+  (`lab-<lesson>-<config hash[:12]>-<sample id>`), one for `prepare` and one for warmup, so
+  lessons never set it. Sessions are not part of the request or config hash.
+- Before a live run, and on any 429, the lab reads the Go allowance from
+  `GET /v1/usage` (with `OPENCODE_API_KEY`; the only direct call to the provider). A
+  `rate-limited` window stops the run cleanly (exit 2): measured samples stay cached, the
+  failing call is not retried, and the message says when the window resets. Rerun then; only
+  the missing samples are measured. `lab doctor` shows each window's share.
+- `lab/config/pricing.toml` lists `[[surcharge_windows]]`: DeepSeek is billed 2x on weekdays
+  01:00-04:00 and 06:00-10:00 UTC. A live `lab run` whose lesson uses a model in a window
+  refuses to start inside it; `--allow-peak` runs anyway and marks the manifest
+  (`surcharge_window`), and the export notes it. `lab estimate` and `--dry-run` warn when a
+  run would cross into a window. `lab report` warns when the gateway billed a surcharge
+  multiple.
+
 ## Budget
 
 - The caps are US$ 0.50 per run (`LAB_MAX_USD`, `--max-usd`) and US$ 5.00 in total
@@ -48,14 +66,14 @@ uv run --project lab lab list          # lessons, variants, cached runs
 
 `list`, `doctor [--probe]`, `budget`, `datasets fetch|verify|lock <id>`, `estimate`,
 `run [--fake|--offline] [--sample N] [--variant V] [--max-usd X] [--force] [--sequential]
-[--dry-run] [--record-cassettes]`, `report`, `export [--check-only] [--allow-stale]
+[--dry-run] [--record-cassettes] [--allow-peak]`, `report`, `export [--check-only] [--allow-stale]
 [--allow-mixed-commits]`, `publish`, `unpublish`, `cache ls|prune`.
 
 The global options `--lessons-dir`, `--cache-dir` and `--ledger` point the CLI at another
 tree. The tests use them with a temp directory.
 
 Exit codes: `0` ok. `1` usage, configuration or export errors. `2` the budget guard refused or
-aborted the run (also for a cassette miss). `3` unhealthy: the transport error rate was too
+aborted the run (also for a cassette miss, a surcharge window and a spent Go allowance). `3` unhealthy: the transport error rate was too
 high, or `doctor` found a failure.
 
 ## How to add a lesson
@@ -66,7 +84,10 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
 `lab.domain.metric_defs`, `lab.domain.aggregate` and `lesson_contract.authoring`.
 
 1. **Plan first.** Write a confirmed plan in `.planning/lesson-<id>/`. The lesson id must
-   already be in `lessons/catalog.json`.
+   already be in `lessons/catalog.json`. Third-party libraries come from the extras in
+   `lab/pyproject.toml` (`retrieval`, `eval` with Ragas 0.4.4 and DeepEval 4.3.6, `agents`
+   with LangChain, LangGraph and MCP, `docs` with pypdf and rapidfuzz); `make lab-sync`
+   installs them all. Import only what the lesson needs, inside the lesson package.
 2. **Dataset.** Write a `DatasetSource` whose `info` is a `DatasetInfo` with `name`, `url`, an
    SPDX `license`, a pinned `revision`, `hf_repo` and `files`. Its `load(fetcher)` calls
    `await fetcher.file(info, name)` and returns samples. A sample has a stable `id` and a
@@ -77,7 +98,11 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
 3. **Variants.** Write one per measured step:
    `FnVariant(id, version, output_type, fn)`. Here `fn(sample, ctx, resources)` is an
    `async` function that returns a pydantic model. Inside it, refer to models only by role:
-   - `await ctx.chat("generator", messages, tools=..., tool_choice=..., response_format=...)`
+   - `await ctx.chat("generator", messages, tools=..., tool_choice=..., response_format=...,
+     extra={...})`. `extra` adds body keys to one request. Keys an alias always needs go in
+     `models.toml` as `[aliases.<alias>.extra]`: they are sent with every call to that alias
+     and are part of the config hash. Setting the same key in both places is a
+     configuration error that stops the run.
    - `ctx.chat_model("generator")`, a LangChain chat model with `bind_tools` and
      `with_structured_output`, usable inside LangGraph
    - `ctx.embedder.embed(texts)` and `ctx.reranker.rerank(query, docs, top_n)`
@@ -85,7 +110,9 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    - `ctx.supports(role, "supports_json_schema_strict")`, which reads the alias flags in `models.toml`
 
    All of these are timed, priced, retried (retry time is excluded from latency), traced and
-   ledgered for you. The roles are `generator`, `generator_alt`, `generator_large`, `judge`,
+   ledgered for you. Chat aliases are declared `reasoning = "off"` in `models.toml` (the
+   gateway turns reasoning off); `lab doctor --probe` fails an alias that still returns
+   reasoning tokens, and `lab report` warns about any. The roles are `generator`, `generator_alt`, `generator_large`, `judge`,
    `embedder` and `reranker`. `lab/config/models.toml` maps them to gateway aliases. Bump
    `version` when the behaviour changes, because `version` is part of the config hash. The
    variant's source code is also fingerprinted in each run's manifest. If the code changed
@@ -106,13 +133,21 @@ variants and tool calling. Use only `lab.lesson_api`, `lab.authoring`,
    statement the prose makes, for example "B is cheaper than A". Live exports enforce them;
    for fake and replay exports they are only warnings.
 8. **Optional extras.** `prepare(pctx, samples)` builds shared resources such as indexes,
-   cached under `lab/.cache/artifacts/`. `fake_responder` makes `--fake` previews useful.
-   `reference_date` pins `ctx.today`.
+   cached under `lab/.cache/artifacts/`. `PrepareContext` gives `llm`, `embedder`,
+   `reranker`, `vector_store`, `keyword_index`, `artifacts`, `roles`, `clock`, `files` (the
+   verified files of the lesson's locked datasets: `await pctx.files.file(info, name)`) and
+   `postgres_url` (the lab Postgres in live mode, `None` in fake and replay, for LangGraph
+   checkpointers). Its calls are ledgered as `prepare` spend, outside step metrics.
+   **Selection rule:** `prepare` receives only the selected samples, but `artifacts` is keyed
+   by lesson, `prepare_version` and dataset revision, not by selection. Anything cached there
+   must be built from the full pinned files (`files`), never from `samples`.
+   `fake_responder` makes `--fake` previews useful. `reference_date` pins `ctx.today`.
 9. **Register** the module in `lab/src/lab/lessons/__init__.py` under `REGISTRY`. A test
    checks that `REGISTRY` stays a subset of the catalog.
 10. **Preview offline.** Run `lab run <id> --fake`, then `lab export <id>` (placeholder numbers;
     never commit them as final), then `make contract-check`.
-11. **Go live.** Run `lab doctor`, then `lab estimate <id>`, then `lab run <id>`,
+11. **Go live.** Run `lab doctor --probe`, then `lab estimate <id>` (outside the surcharge
+    windows), then `lab run <id>`,
     `lab report <id>` and `lab export <id>`. Commit the lesson JSON together with the
     `lab/spend.jsonl` lines. When the numbers are final, run `lab publish <id>`.
 

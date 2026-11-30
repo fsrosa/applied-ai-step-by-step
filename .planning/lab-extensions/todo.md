@@ -5,11 +5,18 @@ Order follows the lessons, so each lesson's blocking extensions land before it s
 ## Preparation
 - [ ] Re-read `lab/src/lab/lesson_api.py`, `orchestration/context.py` and `orchestration/runner.py`; confirm the line references in spec §3 still hold.
 - [x] Pre-flight (infra INF-1): `reasoning_effort: none` gives 0 reasoning tokens on `deepseek-v4.1-flash`, `glm-5.3-flash`, `kimi-k3.1-pro` and `gpt-6-luna` through OpenCode Go (decisions, verified live 2026-11-30).
-- [ ] Pre-flight (INF-10): the reasoning-off parameter for `google/gemini-3.1-flash-lite` on OpenRouter.
-- [ ] Pre-flight (EXT-24): record Go's usage-limit 429 body and the `/v1/usage` response as fixtures.
+- [x] Pre-flight (INF-10): the reasoning-off parameter for `google/gemini-3.1-flash-lite` on OpenRouter (`lab doctor --probe` live 2026-11-30: 0 reasoning tokens on `chat-alt` and `chat-small-backup`).
+- [ ] Pre-flight (EXT-24): record Go's usage-limit 429 body and the `/v1/usage` response as fixtures. The `/v1/usage` response is recorded (`tests/unit/test_opencode_go.py`). The 429 body is not: the gateway reads `/v1/usage` on every 429 instead, and the body phrases are only a fallback.
 - [ ] Pre-flight: confirm LiteLLM v1.111.1 reads `cache`, `disable_fallbacks`, `guardrails` and `metadata` from top-level body keys and not from `extra_body` (EXT-2).
 
 ## Implementation Steps (Inside-Out)
+
+Built in the order of the implementation brief (groups), not the waves below. Progress:
+
+- [x] Group 1: EXT-24 (sessions, allowance stop, surcharge windows, `--allow-peak`), EXT-1 (reasoning-off probe, report warning, `AliasConfig.reasoning` and `extra`), EXT-21 (all four extras and `pyarrow`), EXT-8 (`clock`, `files`, `reranker`, `postgres_url`).
+
+> **Lesson 1 is unblocked** (2026-11-30): its blocking extensions (EXT-24, EXT-1, EXT-21, EXT-8) are in, and `lab doctor --probe` passed live against the gateway.
+
 - [ ] 1. Wave A (lessons 1–2): EXT-24 Go session header, quota stop and surcharge windows (first: no live call works without it); EXT-1 reasoning probe and alias fields; EXT-21 core `pyarrow` and the Ragas pin in `eval`; EXT-13 exact search; EXT-11 `ctx.stage` and `stage_latency_p`; EXT-12 `ctx.unmeasured`; EXT-8 `PrepareContext` additions (`files` first, then `clock`, `reranker`, `postgres_url`); EXT-9 prepare estimate; EXT-18 retrieval derivers and `keyword_index(k1, b, tokenizer)`; EXT-19 prose helpers; EXT-22 only if the pinned Ragas metric needs embeddings.
 - [ ] 2. Wave B (lessons 3–5): EXT-14 converter port, `CachedConverter`, `lab convert`, `docling.health`; EXT-21 `docs` and `deepeval==4.3.6` in `eval`; EXT-15 tracing policy; EXT-16 enrichment, `TraceReader`, E13, `lab enrich`; EXT-17 `PromptRegistry`.
 - [ ] 3. Wave C (lessons 6–7): EXT-7 lifespan; EXT-10 cached estimates; EXT-6 slices; EXT-21 `agents`; EXT-20 source digests.
