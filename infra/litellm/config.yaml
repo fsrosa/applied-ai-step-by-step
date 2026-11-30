@@ -70,6 +70,18 @@ model_list:
       timeout: 5
       num_retries: 0
     model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 6.0e-7, cache_read_input_token_cost: 3.0e-9 }
+  # Lesson 8 only. Same model as chat-small; the upstream accepts nothing and never answers
+  # (LITELLM_DEMO_SLOW_API_BASE, a TEST-NET address that blackholes inside Docker Desktop), so every call
+  # times out after 2 s and falls back to chat-small-backup.
+  - model_name: demo-slow-primary
+    litellm_params:
+      <<: *chat
+      model: openai/deepseek-v4.1-flash
+      api_base: os.environ/LITELLM_DEMO_SLOW_API_BASE
+      timeout: 2
+      stream_timeout: 2
+      num_retries: 0
+    model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 6.0e-7, cache_read_input_token_cost: 3.0e-9 }
 
 litellm_settings:
   callbacks: ["langfuse_otel"]
@@ -85,6 +97,7 @@ litellm_settings:
       - embed
       - chat-resilient
       - demo-broken-primary
+      - demo-slow-primary
   cache: true
   cache_params:
     type: redis
@@ -102,6 +115,26 @@ router_settings:
   fallbacks:                  # ONLY on lesson-8 aliases; lesson aliases fail honestly
     - chat-resilient: [chat-small-backup]      # OpenCode -> OpenRouter: a real cross-provider fallback
     - demo-broken-primary: [chat-small-backup]
+    - demo-slow-primary: [chat-small-backup]
+  # Lesson 8 measures every timeout and refusal, so a failing deployment must never be benched.
+  # Production keeps cooldowns on (lesson 8 names them as the mitigation). Lessons 1-7 use
+  # single-deployment aliases without fallbacks and with num_retries 0, where cooldowns change nothing.
+  disable_cooldowns: true
+
+# Lesson-8 guardrails (guardrails/lesson8_guards.py). Both default_on: false: they run only for a request
+# whose top-level body lists them, e.g. "guardrails": ["l8-injection-heuristic"].
+# NEVER enable detect_prompt_injection or any default_on: true guardrail here: it would apply to lessons 1-7.
+guardrails:
+  - guardrail_name: l8-injection-heuristic
+    litellm_params:
+      guardrail: guardrails.lesson8_guards.InjectionHeuristic
+      mode: pre_call
+      default_on: false
+  - guardrail_name: l8-output-canary
+    litellm_params:
+      guardrail: guardrails.lesson8_guards.CanaryOutputGuard
+      mode: post_call
+      default_on: false
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -221,6 +221,10 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LITELLM_CACHE_REDIS_PASSWORD: ${LITELLM_CACHE_REDIS_PASSWORD}
       LITELLM_DEMO_PRIMARY_API_BASE: ${LITELLM_DEMO_PRIMARY_API_BASE}
+      LITELLM_DEMO_SLOW_API_BASE: ${LITELLM_DEMO_SLOW_API_BASE:-http://192.0.2.1/v1}
+      # Lesson-8 guardrails: the output guard reads the canary; lesson8_guards imports lesson8_rules.
+      L8_CANARY: ${L8_CANARY:-}
+      PYTHONPATH: /app/guardrails
       # Internal URL: the laptop-side LANGFUSE_HOST (localhost) is wrong inside the container.
       LANGFUSE_HOST: http://langfuse-web:3000
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
@@ -231,7 +235,7 @@ services:
       LITELLM_TELEMETRY: "False"
     volumes:
       - ./litellm/config.yaml:/app/config.yaml:ro
-      # Reserved for lesson 8 guardrails.
+      # Lesson-8 guardrails, referenced from config.yaml as guardrails.lesson8_guards.<Class>.
       - ./litellm/guardrails:/app/guardrails:ro
     # Not on langfuse-web: the gateway must serve even when tracing is down.
     depends_on:
@@ -289,8 +293,10 @@ services:
     <<: *defaults
     # TEI_TAG comes from infra/infra.mk: cpu-1.10.0 on amd64, cpu-arm64-1.10.0 on arm64.
     image: ghcr.io/huggingface/text-embeddings-inference:${TEI_TAG:-cpu-1.10.0}
-    # Small batches keep the ONNX warmup buffers down: bge-reranker-base measured 1.9 GiB steady with
-    # these flags, 5.6 GiB with TEI defaults (spike V4). Requests larger than a batch are queued, not refused.
+    # Small compute batches keep the ONNX warmup buffers down: bge-reranker-base measured 1.9 GiB steady with
+    # --max-batch-tokens 2048, 5.6 GiB with TEI defaults (spike V4). --max-client-batch-size is a per-request
+    # input limit: a request with more documents is REFUSED (HTTP 413), not queued; 128 covers lesson 2's
+    # fused depth of 100. --auto-truncate cuts pairs above the model's 512 tokens instead of refusing them.
     command:
       - --model-id
       - ${TEI_RERANK_MODEL}
@@ -300,7 +306,9 @@ services:
       - --max-batch-tokens
       - "2048"
       - --max-client-batch-size
-      - "64"
+      - "128"
+      - --auto-truncate
+      - "true"
       - --tokenization-workers
       - "2"
     environment:
@@ -315,6 +323,25 @@ services:
       retries: 6
       start_period: 300s
     deploy: { resources: { limits: { memory: 2560m } } }
+
+  # Opt-in profile `ocr` (lessons 3 and 9): one-off PDF conversion with `lab convert`. Not started by
+  # `make infra-up`; use `make ocr-up` / `make ocr-down`. RapidOCR engine, layout model on CPU.
+  # Models (layout heron, RapidOCR, EasyOCR) are baked into the image under ~/.cache: do not mount
+  # a volume there, it would hide them. Stateless; nothing persists between runs.
+  docling:
+    <<: *defaults
+    profiles: ["ocr"]
+    image: ghcr.io/docling-project/docling-serve-cpu:v1.40.0@sha256:b41479e52136ae0d0d9aeb1fa68fcb49f022393b3b6472a080c3d7359c7052b6
+    ports: ["127.0.0.1:5001:5001"]
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+    deploy: { resources: { limits: { memory: 4g } } }
 
 networks:
   applied-ai:

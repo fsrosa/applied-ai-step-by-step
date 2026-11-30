@@ -6,6 +6,14 @@ set -eu
 
 hex() { openssl rand -hex "$1"; }
 
+# Lesson-8 canary: four random words and four digits, e.g. amber-otter-violet-quill-4821.
+WORDS="amber anchor aspen basil birch cedar cobalt comet coral crane delta ember fable fern flint garnet
+harbor hazel indigo iris jasper juniper kelp lantern lark linen maple marble meadow nectar onyx opal
+orchid otter pebble pine quartz quill raven reed river saffron sage slate sparrow spruce thistle tide
+topaz tulip umber velvet violet walnut willow wren yarrow zephyr cinder dune glacier"
+word() { n=$(echo "$WORDS" | wc -w); i=$(( $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % n + 1 )); echo "$WORDS" | tr -s ' \n' '\n\n' | sed -n "${i}p"; }
+canary() { echo "$(word)-$(word)-$(word)-$(word)-$(( $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 9000 + 1000 ))"; }
+
 cat <<EOF
 LITELLM_MASTER_KEY=sk-$(hex 24)
 LITELLM_CACHE_REDIS_PASSWORD=$(hex 24)
@@ -20,5 +28,6 @@ LANGFUSE_REDIS_PASSWORD=$(hex 24)
 LANGFUSE_MINIO_PASSWORD=$(hex 24)
 LANGFUSE_INIT_USER_PASSWORD=$(hex 16)
 LAB_POSTGRES_PASSWORD=$(hex 24)
+L8_CANARY=$(canary)
 # Also update PGVECTOR_URL with the new LAB_POSTGRES_PASSWORD.
 EOF
