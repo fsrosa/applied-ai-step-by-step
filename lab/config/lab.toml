@@ -1,0 +1,20 @@
+# Lab defaults (spec §8). Raising `total_max_usd` is a reviewed user decision
+# (.planning/decisions.md: US$ 5 total); the LAB_TOTAL_MAX_USD env var can only lower it.
+concurrency = 4
+timeout_s = 60                 # equals LiteLLM router_settings.timeout
+max_attempts = 4               # transport retries; the gateway does none
+warmup_calls = 2
+probe_samples = 5              # per variant, before the live spend projection
+safety_factor = 1.5
+max_usd = 0.50                 # per run (LAB_MAX_USD, --max-usd)
+total_max_usd = 5.00           # across all runs, enforced against lab/spend.jsonl
+max_tokens = 5_000_000         # per run (LAB_MAX_TOKENS)
+transport_error_abort = 0.05
+min_samples_for_abort = 20
+default_completion_tokens = 256
+max_completion_tokens = 1024   # per call
+cassette_samples_per_variant = 5
+rerank_provider = "gateway"    # gateway | tei | none
+
+[tracing]
+generations = "gateway"        # gateway (LiteLLM langfuse_otel nests under traceparent) | lab

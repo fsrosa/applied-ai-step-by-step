@@ -1,0 +1,55 @@
+# Model roles -> LiteLLM aliases; alias -> expected upstream model id.
+# The alias table must equal .planning/decisions.md and infra/litellm/config.yaml.
+# `lab doctor` fails when /model/info resolves an alias to a different upstream.
+# Lesson code only references roles. Capability flags start optimistic; `lab doctor --probe`
+# measures them.
+
+[roles]
+generator = "chat-small"
+generator_alt = "chat-small-backup"   # second model for comparisons
+generator_large = "chat-large"        # only agents, supervisor, capstone
+judge = "judge"
+embedder = "embed"
+reranker = "rerank"
+
+[aliases.chat-small]
+expected_upstream = "deepseek-v4.1-flash"
+supports_seed = true
+supports_json_schema_strict = true
+rpm = 60
+
+[aliases.chat-small-backup]
+expected_upstream = "muse-wonder-1.0"
+rpm = 30
+
+[aliases.chat-large]
+expected_upstream = "kimi-k3.1-pro"
+rpm = 30
+
+[aliases.chat-large-backup]
+expected_upstream = "gpt-6-luna"
+rpm = 30
+
+[aliases.judge]
+expected_upstream = "gpt-6-luna"
+rpm = 60
+
+[aliases.embed]
+expected_upstream = "bge-m3"
+dimensions = 1024
+
+[aliases.rerank]
+expected_upstream = "BAAI/bge-reranker-base"
+
+# Lesson 8 only (variants declare gateway_features = {"fallback"}).
+[aliases.chat-resilient]
+expected_upstream = "deepseek-v4.1-flash"
+
+[aliases.demo-broken-primary]
+expected_upstream = "deepseek-v4.1-flash"
+
+# Per-lesson role overrides, e.g. the manual chat-large fallback:
+# [lessons.langgraph-agent-hitl.roles]
+# generator_large = "chat-large-backup"
+[lessons.structured-outputs-tool-calling.roles]
+generator = "chat-small"
