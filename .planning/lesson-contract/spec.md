@@ -1,5 +1,5 @@
 ---
-state: draft
+state: confirmed
 complexity: complex
 ticket: N/A
 branch: main
