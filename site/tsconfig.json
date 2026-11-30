@@ -1,0 +1,13 @@
+{
+  "extends": "astro/tsconfigs/strictest",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "paths": {
+      "@contract/*": ["./../contract/ts/*"]
+    },
+    "types": ["vitest/globals"]
+  },
+  "include": [".astro/types.d.ts", "**/*", "../contract/ts/*.ts"],
+  "exclude": ["dist", "dist-preview", "node_modules", "coverage", "playwright-report", "test-results"]
+}

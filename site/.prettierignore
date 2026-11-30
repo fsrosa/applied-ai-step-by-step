@@ -1,0 +1,9 @@
+dist/
+dist-preview/
+.astro/
+coverage/
+playwright-report/
+test-results/
+.lighthouseci/
+node_modules/
+package-lock.json

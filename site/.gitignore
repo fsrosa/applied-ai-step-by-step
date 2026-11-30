@@ -1,0 +1,9 @@
+dist-preview/
+playwright-report/
+test-results/
+.lighthouseci/
+coverage/
+.vercel/
+.env
+.env.*
+!.env.example

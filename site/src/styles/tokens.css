@@ -1,0 +1,80 @@
+/* "Trace" design tokens (design.md §2). Colour values mirror src/domain/tokens.ts (tested). */
+
+/* theme:light */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-sunken: #edf1f5;
+  --grid-dot: #bfc8d3;
+  --border: #d5dce4;
+  --border-strong: #7f8b9a;
+  --text: #0e1620;
+  --text-muted: #46525f;
+  --text-subtle: #5f6b7a;
+  --accent: #1f5bd6;
+  --accent-text: #1a4fbc;
+  --accent-tint: #e9f0fd;
+  --on-accent: #ffffff;
+  --response: #0a7468;
+  --improved: #137a3a;
+  --improved-tint: #e9f5ee;
+  --regressed: #b4231b;
+  --regressed-tint: #fcedeb;
+  --warning: #a35a00;
+  --warning-tint: #fbf1e3;
+  --error: #c0271d;
+
+  --shadow-card: 0 1px 2px rgb(14 22 32 / 0.04), 0 4px 16px -8px rgb(14 22 32 / 0.1);
+  --shadow-node: 0 1px 1.5px rgb(14 22 32 / 0.06);
+  --halo: rgb(31 91 214 / 0.16);
+}
+/* end:light */
+
+/* theme:dark */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0d11;
+  --surface: #11151b;
+  --surface-sunken: #0d1116;
+  --grid-dot: #2a3440;
+  --border: #232b35;
+  --border-strong: #5b6878;
+  --text: #e6ebf1;
+  --text-muted: #a6b1bf;
+  --text-subtle: #8693a3;
+  --accent: #6b9dff;
+  --accent-text: #8ab2ff;
+  --accent-tint: #121e33;
+  --on-accent: #0a0d11;
+  --response: #3cc4b2;
+  --improved: #4cc383;
+  --improved-tint: #0f2219;
+  --regressed: #ff7b70;
+  --regressed-tint: #2a1513;
+  --warning: #f2b142;
+  --warning-tint: #2a1f0c;
+  --error: #ff6d61;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -12px rgb(0 0 0 / 0.5);
+  --shadow-node: 0 1px 2px rgb(0 0 0 / 0.4);
+  --halo: rgb(107 157 255 / 0.2);
+}
+/* end:dark */
+
+:root {
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "IBM Plex Mono Fallback", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-token: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+
+  --sidebar-w: 264px;
+  --rail-w: 384px;
+  --header-h: 56px;
+}
