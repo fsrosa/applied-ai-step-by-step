@@ -1,0 +1,26 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# node
+node_modules/
+dist/
+.astro/
+
+# os / editors
+.DS_Store
+.idea/
+.vscode/
+
+# local data
+infra/data/
+lab/.cache/
