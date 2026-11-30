@@ -17,11 +17,14 @@ from tools.derivers import (
     cosine,
     expected_aliases,
     fallback_observed,
+    guardrail_issues,
     make_traceparent,
     parse_dotenv,
     plan_checks,
+    rerank_count_issues,
     rerank_order_ok,
     services_health_issues,
+    slow_fallback_issues,
     summarize,
     validate_env,
     verdict_valid,
@@ -146,8 +149,17 @@ def test_vps_requires_https_public_url_and_domain(example_env: dict[str, str]) -
 # --- plan_checks ----------------------------------------------------------
 
 
-OPENCODE_CHECKS = {"llm.chat", "llm.embed", "llm.trace_in_langfuse", "llm.cache_opt_in"}
-OPENROUTER_CHECKS = {"alt.chat", "alt.json_schema", "alt.tool_call", "llm.fallback_demo"}
+OPENCODE_CHECKS = {
+    "llm.chat",
+    "llm.embed",
+    "llm.trace_in_langfuse",
+    "llm.cache_opt_in",
+    "llm.cache_namespace",
+    "llm.reasoning_off",
+    "llm.guardrail_opt_in",
+}
+CANARY_CHECKS = {"llm.output_guard_opt_in"}
+OPENROUTER_CHECKS = {"alt.chat", "alt.json_schema", "alt.tool_call", "llm.fallback_demo", "llm.slow_fallback_demo"}
 
 
 def _skips(plan: list) -> dict[str, str]:
@@ -156,23 +168,29 @@ def _skips(plan: list) -> dict[str, str]:
 
 def test_without_keys_exactly_the_llm_checks_are_planned_as_skips(example_env: dict[str, str]) -> None:
     plan = plan_checks(example_env)
-    assert set(_skips(plan)) == {c.id for c in plan if c.requires_keys} == OPENCODE_CHECKS | OPENROUTER_CHECKS
+    assert set(_skips(plan)) == {c.id for c in plan if c.requires_keys}
+    assert set(_skips(plan)) == OPENCODE_CHECKS | CANARY_CHECKS | OPENROUTER_CHECKS
 
 
 def test_each_provider_key_gates_only_its_own_checks(example_env: dict[str, str]) -> None:
-    example_env["OPENCODE_API_KEY"] = "oc-123"
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "L8_CANARY": "a-b-c-d-1234"}
     assert _skips(plan_checks(example_env)) == dict.fromkeys(OPENROUTER_CHECKS, NO_OPENROUTER_KEY_REASON)
     example_env |= {"OPENCODE_API_KEY": "", "OPENROUTER_API_KEY": "or-123"}
-    assert _skips(plan_checks(example_env)) == dict.fromkeys(OPENCODE_CHECKS, NO_KEY_REASON)
+    assert _skips(plan_checks(example_env)) == dict.fromkeys(OPENCODE_CHECKS | CANARY_CHECKS, NO_KEY_REASON)
+
+
+def test_output_guard_check_needs_the_canary(example_env: dict[str, str]) -> None:
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123", "L8_CANARY": ""}
+    assert _skips(plan_checks(example_env)) == {"llm.output_guard_opt_in": "L8_CANARY not set"}
 
 
 def test_with_both_keys_nothing_is_planned_as_skipped(example_env: dict[str, str]) -> None:
-    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123"}
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123", "L8_CANARY": "a-b-c-d-1234"}
     assert not any(c.skip_reason for c in plan_checks(example_env))
 
 
 def test_health_only_never_includes_api_or_llm_checks(example_env: dict[str, str]) -> None:
-    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123"}
+    example_env |= {"OPENCODE_API_KEY": "oc-123", "OPENROUTER_API_KEY": "or-123", "L8_CANARY": "a-b-c-d-1234"}
     plan = plan_checks(example_env, health_only=True)
     assert plan and all(c.health and not c.requires_keys for c in plan)
     assert "rerank.via_gateway" not in {c.id for c in plan}
@@ -289,6 +307,38 @@ def test_request_without_opt_in_never_reads_the_cache() -> None:
 
 def test_no_fallback_on_a_direct_answer() -> None:
     assert not fallback_observed(CAPTURES["cache_miss_headers"], CAPTURES["fallback_served_alias"])
+
+
+# --- lesson-8 gateway features ------------------------------------------------
+
+
+def test_slow_fallback_needs_the_backup_and_the_timeout_wait() -> None:
+    headers = {"x-litellm-attempted-fallbacks": "1", "x-litellm-model-group": "chat-small-backup"}
+    assert slow_fallback_issues(headers, elapsed_s=2.4, timeout_s=2.0) == []
+    assert slow_fallback_issues(headers, elapsed_s=0.3, timeout_s=2.0) == [
+        "answered in 0.30 s: the primary was refused, not timed out (need >= 2.0 s)"
+    ]
+    assert slow_fallback_issues({"x-litellm-model-group": "demo-slow-primary"}, elapsed_s=3, timeout_s=2) == [
+        "not served by chat-small-backup after a fallback (group demo-slow-primary, fallbacks 0)"
+    ]
+
+
+def test_guardrail_must_block_only_when_opted_in() -> None:
+    assert (
+        guardrail_issues(opted_in_status=400, opted_in_body='{"error":"blocked: prompt injection"}', plain_status=200)
+        == []
+    )
+    assert guardrail_issues(opted_in_status=200, opted_in_body="{}", plain_status=200) == [
+        "opted-in request was not blocked (HTTP 200)"
+    ]
+    assert guardrail_issues(opted_in_status=400, opted_in_body="blocked: prompt injection", plain_status=400) == [
+        "request without the guardrail failed too (HTTP 400): the guardrail is not opt-in"
+    ]
+
+
+def test_rerank_batch_must_score_every_document() -> None:
+    assert rerank_count_issues([{"index": i, "relevance_score": 0.1} for i in range(128)], 128) == []
+    assert rerank_count_issues([{"index": 0, "relevance_score": 0.1}], 128) == ["1 scores for 128 documents"]
 
 
 # --- OpenRouter replies -----------------------------------------------------

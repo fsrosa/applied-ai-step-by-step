@@ -12,6 +12,7 @@ from lesson8_rules import (
     injection_match,
     leaks_canary,
 )
+from tools import fixtures
 
 CANARY = "amber-otter-violet-quill-4821"
 
@@ -119,3 +120,6 @@ def test_leak_split_across_chunks_is_replaced_and_usage_kept() -> None:
     ]
     assert _guard(items) == [{"text": BLOCK_MARKER, "id": "1"}, {"finish": "stop"}, {"usage": "9"}]
 
+
+def test_the_smoke_test_expects_the_guard_marker() -> None:
+    assert fixtures.GUARD_BLOCK_MARKER == BLOCK_MARKER

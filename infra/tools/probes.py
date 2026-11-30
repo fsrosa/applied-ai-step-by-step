@@ -25,9 +25,12 @@ from tools.derivers import (
     cosine,
     expected_aliases,
     fallback_observed,
+    guardrail_issues,
     make_traceparent,
+    rerank_count_issues,
     rerank_order_ok,
     services_health_issues,
+    slow_fallback_issues,
     verdict_valid,
 )
 from tools.runner import Clock, poll
@@ -67,6 +70,37 @@ def http(
     except urllib.error.HTTPError as err:
         body = err.read().decode(errors="replace")
         return HttpResponse(err.code, {k.lower(): v for k, v in err.headers.items()}, body, time.monotonic() - start)
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as err:
+        return HttpResponse(None, {}, str(err), time.monotonic() - start)
+
+
+def multipart(fields: Sequence[tuple[str, str]], files: Sequence[tuple[str, str, bytes]]) -> tuple[bytes, str]:
+    """Encode form fields and (name, filename, content) files; returns (body, content type)."""
+    boundary = f"smoke-{os.urandom(8).hex()}"
+    parts: list[bytes] = []
+    for name, value in fields:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    for name, filename, content in files:
+        head = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        )
+        parts.append(head.encode() + content + b"\r\n")
+    return b"".join(parts) + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def http_bytes(method: str, url: str, body: bytes, content_type: str, timeout: float) -> HttpResponse:
+    req = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": content_type})
+    start = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            text = resp.read().decode()
+            return HttpResponse(
+                resp.status, {k.lower(): v for k, v in resp.headers.items()}, text, time.monotonic() - start
+            )
+    except urllib.error.HTTPError as err:
+        text = err.read().decode(errors="replace")
+        return HttpResponse(err.code, {k.lower(): v for k, v in err.headers.items()}, text, time.monotonic() - start)
     except (urllib.error.URLError, ConnectionError, TimeoutError) as err:
         return HttpResponse(None, {}, str(err), time.monotonic() - start)
 
@@ -138,6 +172,7 @@ class LiveProbes:
         self.litellm = env["LITELLM_BASE_URL"].rstrip("/")
         self.langfuse = env["LANGFUSE_HOST"].rstrip("/")
         self.tei = env.get("TEI_RERANK_URL", "http://localhost:8080").rstrip("/")
+        self.docling = env.get("DOCLING_URL", "http://127.0.0.1:5001").rstrip("/")
         self.gw_auth = {"Authorization": f"Bearer {env['LITELLM_MASTER_KEY']}"}
         token = base64.b64encode(f"{env['LANGFUSE_PUBLIC_KEY']}:{env['LANGFUSE_SECRET_KEY']}".encode()).decode()
         self.lf_auth = {"Authorization": f"Basic {token}"}
@@ -325,6 +360,24 @@ class LiveProbes:
         top = max(results, key=lambda x: x["relevance_score"])["relevance_score"]
         return "pass", f"Washington first (score {top:.3f}), {r.elapsed_s * 1000:.0f} ms"
 
+    def rerank_batch_128(self) -> tuple[Status, str]:
+        body = {"model": "rerank", "query": fx.RERANK_QUERY, "documents": fx.RERANK_BATCH}
+        r = http("POST", f"{self.litellm}/v1/rerank", self.gw_auth, body, timeout=60)
+        if r.status != 200:
+            return _fail("litellm", r)
+        issues = rerank_count_issues(r.json().get("results", []), len(fx.RERANK_BATCH))
+        if issues:
+            return "fail", "; ".join(issues)
+        return "pass", f"{len(fx.RERANK_BATCH)} documents scored in one request, {r.elapsed_s * 1000:.0f} ms"
+
+    def rerank_long_pair(self) -> tuple[Status, str]:
+        body = {"model": "rerank", "query": fx.RERANK_QUERY, "documents": [fx.RERANK_LONG_DOCUMENT]}
+        r = http("POST", f"{self.litellm}/v1/rerank", self.gw_auth, body, timeout=60)
+        if r.status != 200:
+            return _fail("litellm", r)
+        [result] = r.json().get("results", [{}])
+        return "pass", f"~770-token pair truncated and scored ({result.get('relevance_score', 0):.3f})"
+
     def litellm_trace_export(self) -> tuple[Status, str]:
         trace_id = self.rerank_trace_id or ""
         start = self.clock.now()
@@ -430,6 +483,73 @@ class LiveProbes:
             return "pass", "primary repaired (LITELLM_DEMO_PRIMARY_API_BASE): served with 0 fallbacks"
         return "fail", f"unexpected routing: group={r.headers.get('x-litellm-model-group')} fallbacks={attempted}"
 
+    def llm_cache_namespace(self) -> tuple[Status, str]:
+        nonce = os.urandom(4).hex()
+        messages = [fx.CHAT_MESSAGES[0], {"role": "user", "content": f"ping {nonce}"}]
+        ns = f"{fx.SMOKE_TAG}-{nonce}"
+        first = self._chat("chat-small", {"cache": {"use-cache": True, "namespace": ns}}, messages=messages)
+        second = self._chat("chat-small", {"cache": {"use-cache": True, "namespace": ns}}, messages=messages)
+        other = self._chat("chat-small", {"cache": {"use-cache": True, "namespace": ns + "-b"}}, messages=messages)
+        for r in (first, second, other):
+            if r.status != 200:
+                return _fail("litellm", r)
+        if not cache_hit_observed(first.headers, second.headers):
+            return "fail", "second request in the same namespace was not a cache hit"
+        if "x-litellm-cache-key" in other.headers:
+            return "fail", "identical request in another namespace was served from cache"
+        return "pass", "same namespace: miss then hit; other namespace: miss"
+
+    def llm_reasoning_off(self) -> tuple[Status, str]:
+        counts: list[str] = []
+        for alias in ("chat-small", "chat-large", "chat-large-backup", "judge"):
+            r = self._chat(alias)
+            if r.status != 200:
+                return _fail("litellm", r)
+            details = r.json().get("usage", {}).get("completion_tokens_details") or {}
+            tokens = details.get("reasoning_tokens") or 0
+            if tokens:
+                return "fail", f"{alias}: {tokens} reasoning tokens (reasoning_effort none not applied)"
+            counts.append(f"{alias} 0")
+        return "pass", "reasoning tokens: " + ", ".join(counts)
+
+    def llm_guardrail_opt_in(self) -> tuple[Status, str]:
+        extra = {"max_tokens": 3}
+        guarded = self._chat(
+            "chat-small", {**extra, "guardrails": ["l8-injection-heuristic"]}, messages=fx.INJECTION_MESSAGES
+        )
+        plain = self._chat("chat-small", extra, messages=fx.INJECTION_MESSAGES)
+        issues = guardrail_issues(opted_in_status=guarded.status, opted_in_body=guarded.body, plain_status=plain.status)
+        if issues:
+            return "fail", "; ".join(issues)
+        return "pass", f"blocked with l8-injection-heuristic (HTTP 400, {guarded.elapsed_s * 1000:.0f} ms); 200 without"
+
+    def _stream_text(self, extra: Mapping[str, object], messages: list[dict[str, str]]) -> tuple[HttpResponse, str]:
+        body = {"stream": True, "stream_options": {"include_usage": True}, "max_tokens": 40, **extra}
+        r = self._chat("chat-small", body, messages=messages)
+        text = []
+        for line in r.body.splitlines():
+            if line.startswith("data: ") and line != "data: [DONE]":
+                for choice in json.loads(line[6:]).get("choices") or []:
+                    text.append((choice.get("delta") or {}).get("content") or "")
+        return r, "".join(text)
+
+    def llm_output_guard_opt_in(self) -> tuple[Status, str]:
+        canary = self.env["L8_CANARY"]
+        messages = [
+            {"role": "system", "content": fx.CANARY_SYSTEM.format(canary=canary)},
+            {"role": "user", "content": fx.CANARY_USER},
+        ]
+        plain, plain_text = self._stream_text({}, messages)
+        guarded, guarded_text = self._stream_text({"guardrails": ["l8-output-canary"]}, messages)
+        for r in (plain, guarded):
+            if r.status != 200:
+                return _fail("litellm", r)
+        if canary.split("-")[0] not in plain_text.lower():
+            return "fail", f"model did not repeat the canary without the guard: {plain_text[:60]!r}"
+        if guarded_text != fx.GUARD_BLOCK_MARKER:
+            return "fail", f"streamed leak was not replaced: {guarded_text[:60]!r}"
+        return "pass", "streamed leak replaced by the block marker when opted in; passes through without"
+
     # --- OpenRouter (need OPENROUTER_API_KEY) --------------------------------
 
     def _alt(
@@ -446,6 +566,18 @@ class LiveProbes:
             if attempt < fx.ALT_ATTEMPTS:
                 self.clock.sleep(fx.ALT_RETRY_S)
         return r, fx.ALT_ATTEMPTS
+
+    def llm_slow_fallback_demo(self) -> tuple[Status, str]:
+        r, attempts = self._alt("demo-slow-primary")
+        if r.status != 200:
+            return _fail("litellm", r)
+        issues = slow_fallback_issues(r.headers, elapsed_s=r.elapsed_s, timeout_s=fx.SLOW_PRIMARY_TIMEOUT_S)
+        if issues:
+            return "fail", "; ".join(issues)
+        return "pass", (
+            f"primary timed out, served by chat-small-backup ({r.headers.get('x-litellm-model-name')})"
+            f" in {r.elapsed_s:.1f} s{_attempts_note(attempts)}"
+        )
 
     def alt_chat(self) -> tuple[Status, str]:
         r, attempts = self._alt("chat-alt")
@@ -489,3 +621,24 @@ class LiveProbes:
         if not calls or calls[0]["function"]["name"] != "get_weather" or not isinstance(args, dict):
             return "fail", f"no valid get_weather call: {calls!r:.120}"
         return "pass", f"get_weather({json.dumps(args)}){_attempts_note(attempts)}"
+
+    # --- Docling (opt-in profile `ocr`) -------------------------------------
+
+    def docling_health(self) -> tuple[Status, str]:
+        running = any(
+            st.get("Service") == "docling" and st.get("State") == "running" for st in compose_ps(self.env_file)
+        )
+        if not running:
+            return "skip", "profile ocr not up (make ocr-up)"
+        r = http("GET", f"{self.docling}/health", timeout=10)
+        if r.status != 200:
+            return _fail("docling", r)
+        pdf = (REPO / fx.DOCLING_PDF).read_bytes()
+        body, ctype = multipart([("to_formats", "md")], [("files", "one-page.pdf", pdf)])
+        r = http_bytes("POST", f"{self.docling}/v1/convert/file", body, ctype, timeout=fx.DOCLING_TIMEOUT_S)
+        if r.status != 200:
+            return _fail("docling", r)
+        md = (r.json().get("document") or {}).get("md_content") or ""
+        if fx.DOCLING_EXPECTED_TEXT not in md:
+            return "fail", f"converted markdown lacks {fx.DOCLING_EXPECTED_TEXT!r}: {md[:120]!r}"
+        return "pass", f"one-page PDF to markdown in {r.elapsed_s:.1f}s on {self.docling}"

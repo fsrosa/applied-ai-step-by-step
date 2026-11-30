@@ -15,7 +15,11 @@ Status = Literal["pass", "fail", "skip"]
 
 NO_KEY_REASON = "OPENCODE_API_KEY not set"
 NO_OPENROUTER_KEY_REASON = "OPENROUTER_API_KEY not set"
-KEY_REASONS: Mapping[str, str] = {"OPENCODE_API_KEY": NO_KEY_REASON, "OPENROUTER_API_KEY": NO_OPENROUTER_KEY_REASON}
+KEY_REASONS: Mapping[str, str] = {
+    "OPENCODE_API_KEY": NO_KEY_REASON,
+    "OPENROUTER_API_KEY": NO_OPENROUTER_KEY_REASON,
+    "L8_CANARY": "L8_CANARY not set",
+}
 OPENROUTER_PROVIDER = "Google AI Studio"  # decisions.md: pinned BYOK provider
 LAB_DB_HOST_PORT = 5433
 HOST_PORTS = (3000, 3030, 4000, 5433, 8080, 9090)
@@ -265,15 +269,24 @@ SMOKE_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("rerank.direct", needs=("rerank.health",)),
     CheckSpec("rerank.via_gateway", needs=("litellm.aliases", "rerank.health")),
     CheckSpec("litellm.trace_export", needs=("rerank.via_gateway", "langfuse.auth")),
+    CheckSpec("rerank.batch_128", needs=("rerank.via_gateway",)),
+    CheckSpec("rerank.long_pair", needs=("rerank.via_gateway",)),
     CheckSpec("llm.chat", needs=("litellm.aliases",), requires_keys=("OPENCODE_API_KEY",)),
     CheckSpec("llm.embed", needs=("litellm.aliases",), requires_keys=("OPENCODE_API_KEY",)),
     CheckSpec("llm.trace_in_langfuse", needs=("llm.chat", "langfuse.auth"), requires_keys=("OPENCODE_API_KEY",)),
     CheckSpec("llm.cache_opt_in", needs=("llm.chat", "litellm.cache_ping"), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.cache_namespace", needs=("llm.cache_opt_in",), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.reasoning_off", needs=("llm.chat",), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.guardrail_opt_in", needs=("llm.chat",), requires_keys=("OPENCODE_API_KEY",)),
+    CheckSpec("llm.output_guard_opt_in", needs=("llm.chat",), requires_keys=("OPENCODE_API_KEY", "L8_CANARY")),
     CheckSpec("alt.chat", needs=("litellm.aliases",), requires_keys=("OPENROUTER_API_KEY",)),
     CheckSpec("alt.json_schema", needs=("alt.chat",), requires_keys=("OPENROUTER_API_KEY",)),
     CheckSpec("alt.tool_call", needs=("alt.chat",), requires_keys=("OPENROUTER_API_KEY",)),
     # The primary is unreachable on purpose, so only the OpenRouter backup needs a key.
     CheckSpec("llm.fallback_demo", needs=("litellm.aliases",), requires_keys=("OPENROUTER_API_KEY",)),
+    CheckSpec("llm.slow_fallback_demo", needs=("litellm.aliases",), requires_keys=("OPENROUTER_API_KEY",)),
+    # Skips at run time unless the opt-in `ocr` profile is up (make ocr-up).
+    CheckSpec("docling.health"),
 )
 
 
@@ -365,6 +378,34 @@ def _header(headers: Mapping[str, str], name: str) -> str | None:
 def cache_hit_observed(first_headers: Mapping[str, str], second_headers: Mapping[str, str]) -> bool:
     """The repeat request was served from cache and the original was not."""
     return bool(_header(second_headers, "x-litellm-cache-key")) and not _header(first_headers, "x-litellm-cache-key")
+
+
+def slow_fallback_issues(headers: Mapping[str, str], *, elapsed_s: float, timeout_s: float) -> list[str]:
+    """A hanging primary: the backup served, after a fallback, and only once the timeout had passed."""
+    if not fallback_observed(headers, "chat-small-backup"):
+        group = _header(headers, "x-litellm-model-group")
+        attempted = _header(headers, "x-litellm-attempted-fallbacks") or "0"
+        return [f"not served by chat-small-backup after a fallback (group {group}, fallbacks {attempted})"]
+    if elapsed_s < timeout_s:
+        return [f"answered in {elapsed_s:.2f} s: the primary was refused, not timed out (need >= {timeout_s:.1f} s)"]
+    return []
+
+
+def guardrail_issues(*, opted_in_status: int | None, opted_in_body: str, plain_status: int | None) -> list[str]:
+    """The guardrail blocks the known phrase when the request lists it, and only then."""
+    issues: list[str] = []
+    if opted_in_status != 400 or "blocked" not in opted_in_body:
+        issues.append(f"opted-in request was not blocked (HTTP {opted_in_status})")
+    if plain_status != 200:
+        issues.append(f"request without the guardrail failed too (HTTP {plain_status}): the guardrail is not opt-in")
+    return issues
+
+
+def rerank_count_issues(results: Sequence[Mapping[str, object]], documents: int) -> list[str]:
+    indexes = {r.get("index") for r in results}
+    if len(results) != documents or indexes != set(range(documents)):
+        return [f"{len(results)} scores for {documents} documents"]
+    return []
 
 
 def alt_reply_issues(body: Mapping[str, object]) -> list[str]:
@@ -488,5 +529,6 @@ def expected_aliases() -> frozenset[str]:
             "rerank",
             "chat-resilient",
             "demo-broken-primary",
+            "demo-slow-primary",
         }
     )
