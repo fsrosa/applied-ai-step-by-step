@@ -1,28 +1,41 @@
-# Prices: https://opencode.ai/docs/zen "Pricing" + "Embedding pricing", captured 2026-11-30 (USD per token).
-# Alias -> model id table is binding: .planning/decisions.md. Keep it identical to lab/config/models.toml,
-# and keep prices identical to lab/config/pricing.toml.
+# Provider: OpenCode Go (OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1), .planning/decisions.md.
+# Prices: Go LIST prices from GET https://opencode.ai/inference/go/v1/models (cost.text.*), captured 2026-11-30,
+# in USD per token. Keep them identical to lab/config/pricing.toml (a lab test checks it).
+# Alias -> model id table is binding: .planning/decisions.md. Keep it identical to lab/config/models.toml.
 x-opencode: &opencode
   api_base: os.environ/OPENCODE_BASE_URL
   api_key: os.environ/OPENCODE_API_KEY
+  # Go requires its own client UA (Cloudflare rejects generic library UAs). Overrides the OpenAI SDK default.
+  extra_headers: { User-Agent: applied-ai-lab/0.1 }
+
+x-chat: &chat
+  <<: *opencode
+  # Reasoning off by default (decisions.md "Reasoning off"). A request that sends its own reasoning_effort wins.
+  reasoning_effort: none
 
 model_list:
-  - model_name: chat-small               # default generator. Price is a temporary 60% discount (list: 3.0e-7 / 1.2e-6)
-    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
-    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+  - model_name: chat-small               # default generator. Weekdays 01-04 and 06-10 UTC Go bills it at 2x list
+    litellm_params: { <<: *chat, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 6.0e-7, cache_read_input_token_cost: 3.0e-9 }
   - model_name: chat-small-backup        # lesson-8 fallback target, second open model for comparisons
-    litellm_params: { <<: *opencode, model: openai/glm-5.3-flash }
+    litellm_params: { <<: *chat, model: openai/glm-5.3-flash }
     model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 3.0e-8 }
   - model_name: chat-large               # only agents, supervisor, capstone
-    litellm_params: { <<: *opencode, model: openai/kimi-k3.1-pro }
+    litellm_params: { <<: *chat, model: openai/kimi-k3.1-pro }
     model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5, cache_read_input_token_cost: 2.0e-7 }
   - model_name: chat-large-backup        # manual remap target for chat-large (no automatic router fallback)
-    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
+    litellm_params: { <<: *chat, model: openai/gpt-6-luna }
     model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
   - model_name: judge                    # different family from the generators (self-preference bias)
-    litellm_params: { <<: *opencode, model: openai/gpt-6-luna }
+    litellm_params: { <<: *chat, model: openai/gpt-6-luna }
     model_info: { input_cost_per_token: 1.0e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 1.0e-8 }
-  - model_name: embed                    # bge-m3, 1024 dims (pgvector HNSW limit is 2000)
-    litellm_params: { <<: *opencode, model: openai/bge-m3 }
+  - model_name: embed                    # qwen3-embedding-8b truncated to 1024 dims (pgvector columns are vector(1024))
+    litellm_params:
+      <<: *opencode
+      model: openai/qwen3-embedding-8b
+      dimensions: 1024
+      # LiteLLM's openai provider refuses `dimensions` for non text-embedding-3 models unless allowed.
+      allowed_openai_params: [dimensions]
     model_info: { mode: embedding, input_cost_per_token: 1.0e-8 }
   - model_name: rerank                   # TEI CPU container; must match TEI_RERANK_MODEL in .env
     litellm_params:
@@ -32,21 +45,33 @@ model_list:
     model_info: { mode: rerank, input_cost_per_token: 0 }
   # Lesson 8 only. Same model as chat-small, with a fallback chain.
   - model_name: chat-resilient
-    litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
-    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+    litellm_params: { <<: *chat, model: openai/deepseek-v4.1-flash }
+    model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 6.0e-7, cache_read_input_token_cost: 3.0e-9 }
   # Lesson 8 only. Same model as chat-small; upstream deliberately unreachable unless LITELLM_DEMO_PRIMARY_API_BASE is repaired.
   - model_name: demo-broken-primary
     litellm_params:
+      <<: *chat
       model: openai/deepseek-v4.1-flash
       api_base: os.environ/LITELLM_DEMO_PRIMARY_API_BASE
-      api_key: os.environ/OPENCODE_API_KEY
       timeout: 5
       num_retries: 0
-    model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
+    model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 6.0e-7, cache_read_input_token_cost: 3.0e-9 }
 
 litellm_settings:
   callbacks: ["langfuse_otel"]
   drop_params: false          # never silently drop response_format/tools: lesson 1 measures parse failures
+  # Client `x-*` headers (x-opencode-session, one per conversation/sample) are forwarded upstream
+  # for these groups only; TEI never sees them. `x-stainless-*` is never forwarded.
+  model_group_settings:
+    forward_client_headers_to_llm_api:
+      - chat-small
+      - chat-small-backup
+      - chat-large
+      - chat-large-backup
+      - judge
+      - embed
+      - chat-resilient
+      - demo-broken-primary
   cache: true
   cache_params:
     type: redis

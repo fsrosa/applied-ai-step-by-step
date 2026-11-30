@@ -1,16 +1,15 @@
 # USD per 1M tokens, keyed by upstream model id (aliases can be remapped).
 # Must equal the model_info prices in infra/litellm/config.yaml (a lab test checks it).
-# When a discount ends, change both files in one commit and bump `version`.
-version = "2026-11-30"
-source = "https://opencode.ai/docs/zen"   # "Pricing" and "Embedding pricing", captured 2026-11-30
+# Provider is OpenCode Go (subscription allowance); costs are computed at Go LIST prices
+# (.planning/decisions.md "Cost metric"), cross-checked against usage.opencode.list_cost per response.
+# When Go prices change, change both files in one commit and bump `version`.
+version = "2026-11-30-go"
+source = "https://opencode.ai/inference/go/v1/models"   # cost.text.{input.price, input.cache.read, output.price}
 
 [models."deepseek-v4.1-flash"]            # chat-small, chat-resilient, demo-broken-primary
-input_per_mtok = 0.12                     # temporary 60% discount
-cached_input_per_mtok = 0.0024
-output_per_mtok = 0.48
-list_input_per_mtok = 0.30                # undiscounted; `lab estimate --list-prices`
-list_cached_input_per_mtok = 0.006
-list_output_per_mtok = 1.20
+input_per_mtok = 0.15                     # Go applies a 2x multiplier on weekdays 01-04 and 06-10 UTC;
+cached_input_per_mtok = 0.003             # list_cost then doubles. Schedule runs outside those windows.
+output_per_mtok = 0.60
 
 [models."glm-5.3-flash"]                  # chat-small-backup
 input_per_mtok = 0.15
@@ -27,7 +26,7 @@ input_per_mtok = 0.10
 cached_input_per_mtok = 0.01
 output_per_mtok = 0.50
 
-[models."bge-m3"]                         # embed
+[models."qwen3-embedding-8b"]             # embed (dimensions = 1024)
 input_per_mtok = 0.01
 
 [models."BAAI/bge-reranker-base"]         # rerank, self-hosted TEI: no per-call price

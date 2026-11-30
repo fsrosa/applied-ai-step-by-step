@@ -21,7 +21,7 @@ DECISIONS = {
     "chat-large": "kimi-k3.1-pro",
     "chat-large-backup": "gpt-6-luna",
     "judge": "gpt-6-luna",
-    "embed": "bge-m3",
+    "embed": "qwen3-embedding-8b",
     "rerank": "BAAI/bge-reranker-base",
 }
 

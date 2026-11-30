@@ -35,7 +35,7 @@ expected_upstream = "gpt-6-luna"
 rpm = 60
 
 [aliases.embed]
-expected_upstream = "bge-m3"
+expected_upstream = "qwen3-embedding-8b"
 dimensions = 1024
 
 [aliases.rerank]
