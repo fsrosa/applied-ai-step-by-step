@@ -419,3 +419,12 @@ Implemented as planned, with these deviations, each found by a spike or live run
 10. **`classify_http_failure`:** without a DB, LiteLLM answers an unknown master key with **400 `No connected db.`**, so that body maps to "LiteLLM rejected LITELLM_MASTER_KEY". The alias rule matches `Invalid model name`, and upstream auth matches 401 / `AuthenticationError`.
 11. **`infra-test`** adds `-p no:cacheprovider`. The CI workflow runs exactly the two planned steps.
 12. **Check implementations** live in `infra/tools/probes.py` (`LiveProbes.run_check`), the Layer 3 adapter that the runner's `Probes` protocol injects.
+
+### 9.1 OpenCode Go migration (2026-11-30)
+
+This supersedes the Zen-era text above (base URL, `muse-wonder-1.0`, `bge-m3`, Zen doc prices). Binding source: the `.planning/decisions.md` bullets "Provider is OpenCode Go", "Embeddings", "Reasoning off", "Cost metric" and "OpenCode access". Outcomes are in todo.md V8.
+
+1. `OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1`. Aliases: `chat-small-backup = glm-5.3-flash`, `embed = qwen3-embedding-8b`, with the gateway forcing `dimensions: 1024` (needs `allowed_openai_params: [dimensions]` in LiteLLM 1.111.1). The lab may send `dimensions` too.
+2. `model_info` and `lab/config/pricing.toml` hold Go **list** prices from `GET /inference/go/v1/models`. LiteLLM's response cost equals Go's `usage.opencode.list_cost`.
+3. Every OpenCode deployment sends `User-Agent: applied-ai-lab/0.1` and defaults to `reasoning_effort: none`.
+4. **`x-opencode-session` is required by Go** (400 `MissingSessionID` without it). The gateway forwards the client's header (`forward_client_headers_to_llm_api`). The smoke sends one per run, and `classify_http_failure` names the header. **The lab must send it on every chat and embedding call.**

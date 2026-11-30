@@ -17,7 +17,7 @@ flowchart LR
       RR[TEI reranker CPU :8080]
     end
   end
-  OC[("OpenCode API, opencode.ai/zen/v1")]
+  OC[("OpenCode Go, opencode.ai/inference/go/openai/v1")]
   LESSONS[lessons/*.json - committed]
   SITE[site - static on Vercel]
   READER((Reader))
@@ -139,7 +139,7 @@ flowchart LR
   E -- no --> OK[served by chat-small]
 ```
 
-- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `muse-wonder-1.0`). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
+- Fallback chains exist only on `chat-resilient` and `demo-broken-primary` (both `deepseek-v4.1-flash`, falling back to `chat-small-backup` = `glm-5.3-flash`). `chat-large-backup` is a manual remap target for the lab, not a router fallback.
 - A timeout variant of the demo uses the same knob with a non-routable TEST-NET address, so the 5 s timeout fires before the fallback.
 - The cache is `default_off`: only requests with `{"cache": {"use-cache": true}}` read or write it.
 - Guardrails: the lesson 8 plan adds them with `default_on: false`; infra only reserves the config mount.

@@ -24,8 +24,25 @@
   - **Outcome:** v4 runs in `events_only` mode: `/api/public/traces/{id}` and `/api/public/observations` are disabled. Write path: `POST /api/public/otel/v1/traces` (OTLP JSON accepted; `x-langfuse-ingestion-version: 4` recommended, and LiteLLM sends it). Read path: `GET /api/public/v2/observations?traceId=`. The inbound W3C trace id **is** the Langfuse trace id. Send-to-readable takes 2–6 s.
 - [x] V7. LiteLLM config: YAML anchors/`x-` top-level keys accepted, or inline them. `os.environ/` resolution in `api_base`. The proxy starts with an empty `OPENCODE_API_KEY`.
   - **Outcome:** The `x-opencode` top-level key and the `<<: *opencode` merges in flow mappings are accepted. `os.environ/` resolves in `api_base`/`api_key`. The proxy starts with an empty `OPENCODE_API_KEY` and lists all 9 aliases (chat calls then return 500 AuthenticationError).
-- [ ] V8. OpenCode via `openai/` provider on `https://opencode.ai/zen/v1`: streamed chat completions with `stream_options.include_usage` work for `deepseek-v4.1-flash`, `muse-wonder-1.0`, `kimi-k3.1-pro` and `gpt-6-luna`, including `response_format: json_schema` (strict) and `tools` (feeds lesson 1 and the lab's `doctor` probe). `gpt-6-luna` and `muse-wonder-1.0` are Responses-API models on OpenCode, so they go through the chat-completions translation: if it drops usage, tools or strict schema, record it and try the documented `https://opencode.ai/inference/openai/v1` base for those deployments before touching aliases. `embed` (`bge-m3`) returns 1024-dim vectors. Needs the key; cost < $0.01.
-  - **Outcome:** blocked. `OPENCODE_API_KEY` is empty; run it when the key arrives.
+- [x] V8. OpenCode via `openai/` provider: streamed chat completions with `stream_options.include_usage`, `response_format: json_schema` (strict), streamed `tools`, `seed` and zero reasoning tokens for the four chat aliases; `embed` returns 1024-dim vectors. Needs the key; cost < $0.01. (Re-scoped by the OpenCode Go migration: base `https://opencode.ai/inference/go/openai/v1`, `chat-small-backup = glm-5.3-flash`, `embed = qwen3-embedding-8b`.)
+  - **Outcome (2026-11-30, through the gateway, one `x-opencode-session` per run, max_tokens ≤ 60):**
+
+    | Alias (upstream) | Stream + usage | json_schema strict | Streamed tool call | seed | Reasoning tokens | LiteLLM cost = Go `list_cost` | Go `allowance / list_cost` |
+    |---|---|---|---|---|---|---|---|
+    | `chat-small` (deepseek-v4.1-flash) | pass, final chunk has usage | schema-valid | `get_weather({"city":"Lisbon"})`, `finish_reason=tool_calls` | accepted | 0 | yes (2.7e-6) | 0.6 |
+    | `chat-small-backup` (glm-5.3-flash) | pass | schema-valid | pass | accepted | 0 | yes (4.35e-6) | 1.0 |
+    | `chat-large` (kimi-k3.1-pro) | pass | schema-valid | pass | accepted | 0 | yes (1.34e-4) | 1.0 |
+    | `judge` (gpt-6-luna) | pass | schema-valid | pass | accepted | 0 | yes (3.7e-6) | 4.0 |
+    | `embed` (qwen3-embedding-8b) | n/a | n/a | n/a | n/a | n/a | smoke: 2 x 1024 dims, cosine 0.638 | n/a |
+
+    - **Strict schema:** the prompt explicitly asked for `{"answer":"maybe","why":"unsure"}` against an `enum ["yes","no"]`, `additionalProperties: false` schema. All four returned schema-valid JSON. This is strong evidence of enforcement, not proof of constrained decoding: the lab must still validate and count parse failures (lesson 1 does).
+    - **`x-opencode-session` is mandatory:** without it Go answers 400 `MissingSessionID` before checking the key. Forwarded via `litellm_settings.model_group_settings.forward_client_headers_to_llm_api` (all OpenCode aliases), verified upstream with an echo server: the client's `x-opencode-session` arrives; `x-stainless-*` and `traceparent` do not. Classifier and fixture updated (`missing_session_error_body`).
+    - **User-Agent:** `extra_headers: {User-Agent: applied-ai-lab/0.1}` in `litellm_params` replaces the OpenAI SDK UA upstream (echo-verified).
+    - **Reasoning:** `reasoning_effort: none` in `litellm_params` is a default that a client `reasoning_effort` overrides (echo-verified); with it, reasoning tokens are 0 on all four models.
+    - **Embeddings `dimensions`:** LiteLLM 1.111.1 rejects `dimensions` for a non `text-embedding-3` openai model (`UnsupportedParamsError`). `dimensions: 1024` + `allowed_openai_params: [dimensions]` on the deployment sends 1024 upstream whether or not the client sends it (echo-verified, live 1024).
+    - **Streaming:** usage arrives in the final chunk (with LiteLLM's `cost`) but without `usage.opencode`. Only non-streamed responses carry `usage.opencode.{billing_source, list_cost, allowance, tokens}`.
+    - **Go usage windows:** 0% rolling / weekly / monthly before and after (the endpoint reports whole percents). Spend by `list_cost`: about $0.001 for V8 + smoke + fixture captures.
+    - Smoke with the key: `make infra-smoke` 22/22 pass (chat, 1024-dim embed, trace in Langfuse with cost, cache opt-in, real fallback to `glm-5.3-flash`).
 
 ## Implementation Steps (Inside-Out)
 - [x] 1. **Layer 1 derivers + unit tests** (`infra/tools/derivers.py`, `infra/tests/test_derivers.py`): `parse_dotenv`, `validate_env` (local + vps), `plan_checks`, `classify_http_failure`, `make_traceparent`, `rerank_order_ok`, `cache_hit_observed`, `fallback_observed`, `summarize`, `expected_aliases`. Tests as listed in spec §4.1. `make infra-test` green.
