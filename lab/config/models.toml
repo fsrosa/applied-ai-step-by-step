@@ -19,7 +19,7 @@ supports_json_schema_strict = true
 rpm = 60
 
 [aliases.chat-small-backup]
-expected_upstream = "muse-wonder-1.0"
+expected_upstream = "glm-5.3-flash"
 rpm = 30
 
 [aliases.chat-large]

@@ -7,7 +7,7 @@ CONTRACT := uv run --project contract
 -include site/site.mk
 
 help: ## list targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 contract/node_modules: contract/package.json contract/package-lock.json
 	npm --prefix contract ci

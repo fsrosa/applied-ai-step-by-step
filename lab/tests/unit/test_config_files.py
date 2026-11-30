@@ -17,7 +17,7 @@ from lab.domain.models import upstream_id
 
 DECISIONS = {
     "chat-small": "deepseek-v4.1-flash",
-    "chat-small-backup": "muse-wonder-1.0",
+    "chat-small-backup": "glm-5.3-flash",
     "chat-large": "kimi-k3.1-pro",
     "chat-large-backup": "gpt-6-luna",
     "judge": "gpt-6-luna",

@@ -42,7 +42,7 @@ Model ids live in `infra/litellm/config.yaml` only (binding table: `.planning/de
 | Alias | Upstream | Notes |
 |---|---|---|
 | `chat-small` | `deepseek-v4.1-flash` | default generator |
-| `chat-small-backup` | `muse-wonder-1.0` | lesson-8 fallback target |
+| `chat-small-backup` | `glm-5.3-flash` | lesson-8 fallback target |
 | `chat-large` | `kimi-k3.1-pro` | agents, supervisor, capstone |
 | `chat-large-backup` | `gpt-6-luna` | manual remap target (no router fallback) |
 | `judge` | `gpt-6-luna` | LLM-as-judge |
@@ -51,7 +51,7 @@ Model ids live in `infra/litellm/config.yaml` only (binding table: `.planning/de
 | `chat-resilient` | `deepseek-v4.1-flash` → `chat-small-backup` | lesson 8 only |
 | `demo-broken-primary` | unreachable primary → `chat-small-backup` | lesson 8 only |
 
-`/model/info` reports `litellm_params.model` with the provider prefix (`openai/deepseek-v4.1-flash`, `huggingface/BAAI/bge-reranker-base`): strip the first path segment to get the upstream id. On a fallback, the response body's `model` is the upstream id of the model that actually served (e.g. `muse-wonder-1.0`).
+`/model/info` reports `litellm_params.model` with the provider prefix (`openai/deepseek-v4.1-flash`, `huggingface/BAAI/bge-reranker-base`): strip the first path segment to get the upstream id. On a fallback, the response body's `model` is the upstream id of the model that actually served (e.g. `glm-5.3-flash`).
 
 Gateway behaviour the lab relies on (verified against v1.111.1):
 

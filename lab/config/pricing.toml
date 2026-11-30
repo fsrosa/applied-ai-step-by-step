@@ -12,10 +12,10 @@ list_input_per_mtok = 0.30                # undiscounted; `lab estimate --list-p
 list_cached_input_per_mtok = 0.006
 list_output_per_mtok = 1.20
 
-[models."muse-wonder-1.0"]                # chat-small-backup
-input_per_mtok = 4.00
-cached_input_per_mtok = 0.20
-output_per_mtok = 20.00
+[models."glm-5.3-flash"]                  # chat-small-backup
+input_per_mtok = 0.15
+cached_input_per_mtok = 0.03
+output_per_mtok = 0.50
 
 [models."kimi-k3.1-pro"]                  # chat-large
 input_per_mtok = 2.00

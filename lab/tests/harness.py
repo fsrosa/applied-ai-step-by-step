@@ -30,7 +30,7 @@ MODELS = ModelsConfig(
     },
     aliases={
         "chat-small": AliasConfig(expected_upstream="deepseek-v4.1-flash", supports_seed=True),
-        "chat-small-backup": AliasConfig(expected_upstream="muse-wonder-1.0"),
+        "chat-small-backup": AliasConfig(expected_upstream="glm-5.3-flash"),
         "judge": AliasConfig(expected_upstream="gpt-6-luna"),
         "embed": AliasConfig(expected_upstream="bge-m3", dimensions=1024),
         "rerank": AliasConfig(expected_upstream="BAAI/bge-reranker-base"),

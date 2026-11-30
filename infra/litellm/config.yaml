@@ -9,9 +9,9 @@ model_list:
   - model_name: chat-small               # default generator. Price is a temporary 60% discount (list: 3.0e-7 / 1.2e-6)
     litellm_params: { <<: *opencode, model: openai/deepseek-v4.1-flash }
     model_info: { input_cost_per_token: 1.2e-7, output_cost_per_token: 4.8e-7, cache_read_input_token_cost: 2.4e-9 }
-  - model_name: chat-small-backup        # lesson-8 fallback target, second model for comparisons. 33x chat-small input price
-    litellm_params: { <<: *opencode, model: openai/muse-wonder-1.0 }
-    model_info: { input_cost_per_token: 4.0e-6, output_cost_per_token: 2.0e-5, cache_read_input_token_cost: 2.0e-7 }
+  - model_name: chat-small-backup        # lesson-8 fallback target, second open model for comparisons
+    litellm_params: { <<: *opencode, model: openai/glm-5.3-flash }
+    model_info: { input_cost_per_token: 1.5e-7, output_cost_per_token: 5.0e-7, cache_read_input_token_cost: 3.0e-8 }
   - model_name: chat-large               # only agents, supervisor, capstone
     litellm_params: { <<: *opencode, model: openai/kimi-k3.1-pro }
     model_info: { input_cost_per_token: 2.0e-6, output_cost_per_token: 1.0e-5, cache_read_input_token_cost: 2.0e-7 }
