@@ -25,11 +25,12 @@ test("the theme is applied before first paint", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("aai:theme", "dark");
     requestAnimationFrame(() => {
-      (window as unknown as { firstFrameTheme?: string }).firstFrameTheme = document.documentElement.dataset["theme"];
+      (window as unknown as { firstFrameTheme?: string | undefined }).firstFrameTheme =
+        document.documentElement.dataset["theme"];
     });
   });
   await page.goto("/");
   await expect
-    .poll(() => page.evaluate(() => (window as unknown as { firstFrameTheme?: string }).firstFrameTheme))
+    .poll(() => page.evaluate(() => (window as unknown as { firstFrameTheme?: string | undefined }).firstFrameTheme))
     .toBe("dark");
 });
