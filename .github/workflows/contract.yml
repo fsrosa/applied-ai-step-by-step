@@ -1,0 +1,33 @@
+name: contract
+
+on:
+  push:
+    paths:
+      - "contract/**"
+      - "lessons/**"
+      - "Makefile"
+      - ".github/workflows/contract.yml"
+  pull_request:
+    paths:
+      - "contract/**"
+      - "lessons/**"
+      - "Makefile"
+      - ".github/workflows/contract.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: contract/package-lock.json
+
+      - run: npm --prefix contract ci
+
+      - run: make contract-check
