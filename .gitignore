@@ -24,3 +24,6 @@ dist/
 # local data
 infra/data/
 lab/.cache/
+
+# vercel
+.vercel/
