@@ -17,9 +17,12 @@ export function MobileStepBar({
         Back
       </button>
       <span className="stepbar__count">
-        <span className="visually-hidden">Step </span>
-        {index + 1} <span aria-hidden="true">/</span>
-        <span className="visually-hidden"> of </span> {count}
+        <span aria-hidden="true">
+          {index + 1} / {count}
+        </span>
+        <span className="visually-hidden">
+          Step {index + 1} of {count}
+        </span>
       </span>
       <button
         type="button"

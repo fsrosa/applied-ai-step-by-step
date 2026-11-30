@@ -290,12 +290,4 @@ a.track__link:hover + * {
   .method__grid {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .hero__stage {
-    overflow-x: auto;
-  }
-
-  .hero__stage .dg {
-    min-width: 520px;
-  }
 }

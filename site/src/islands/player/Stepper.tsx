@@ -45,17 +45,13 @@ export function Stepper({ lesson, index, dispatch }: StepperProps) {
                   type="button"
                   className="ruler__btn"
                   aria-current={i === index ? "step" : undefined}
-                  aria-label={`Step ${i + 1} of ${n}: ${s.title}`}
                   title={s.title}
                   onClick={() => dispatch({ type: "go", index: i, source: "user" })}
                 >
-                  <span className="ruler__tick" aria-hidden="true" />
-                  <span className="ruler__num" aria-hidden="true">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  <span className="ruler__short" aria-hidden="true">
-                    {s.short}
-                  </span>
+                  <span className="visually-hidden">{`Step ${i + 1} of ${n}: ${s.title}. `}</span>
+                  <span className="ruler__tick" />
+                  <span className="ruler__num">{String(i + 1).padStart(2, "0")}</span>{" "}
+                  <span className="ruler__short">{s.short}</span>
                 </button>
               </li>
             );

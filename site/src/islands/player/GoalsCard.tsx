@@ -43,8 +43,8 @@ export function GoalsCard({
                   type="button"
                   className="goal__go"
                   onClick={() => dispatch({ type: "go", index: at, source: "user" })}
-                  aria-label={`Go to step ${at + 1}: ${lesson.steps[at]?.title ?? ""}`}
                 >
+                  <span className="visually-hidden">{`Go to step ${at + 1}: ${lesson.steps[at]?.title ?? ""}. `}</span>
                   {String(at + 1).padStart(2, "0")}
                 </button>
               )}

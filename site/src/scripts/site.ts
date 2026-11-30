@@ -39,7 +39,12 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-theme-togg
 
 const drawer = document.querySelector<HTMLDialogElement>("[data-drawer]");
 if (drawer) {
-  document.querySelector("[data-drawer-open]")?.addEventListener("click", () => drawer.showModal());
+  const opener = document.querySelector<HTMLButtonElement>("[data-drawer-open]");
+  opener?.addEventListener("click", () => drawer.showModal());
+  // Safari does not focus a button on click, so the dialog has nothing to hand focus back to.
+  drawer.addEventListener("close", () => {
+    if (opener && opener.offsetParent !== null) opener.focus();
+  });
   drawer.querySelector("[data-drawer-close]")?.addEventListener("click", () => drawer.close());
   drawer.addEventListener("click", (e) => {
     if (e.target === drawer) drawer.close();

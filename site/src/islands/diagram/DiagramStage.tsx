@@ -161,9 +161,12 @@ export function DiagramStage({ lesson, state, dispatch, reducedMotion, onHelp }:
           onHelp={onHelp}
         />
       </div>
+      {/* The stage scrolls sideways on narrow screens, so it must be reachable by keyboard (WCAG 2.1.1). */}
       <div
         ref={scrollRef}
         className="stage__scroll"
+        // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex
+        tabIndex={0}
         style={{ ["--stage-min-w" as string]: `${Math.round(geo.width * 0.6)}px` }}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
@@ -187,12 +190,7 @@ export function DiagramStage({ lesson, state, dispatch, reducedMotion, onHelp }:
         <h3 className="eyebrow">Sequence</h3>
         <SequenceList items={items} />
       </div>
-      <dialog
-        ref={dialogRef}
-        className="stage-dialog"
-        aria-label="Expanded diagram"
-        onClose={() => setExpanded(false)}
-      >
+      <dialog ref={dialogRef} className="stage-dialog" aria-label="Expanded diagram" onClose={() => setExpanded(false)}>
         <div className="stage-dialog__bar">
           <span className="stage-dialog__title">
             <span className="eyebrow">
