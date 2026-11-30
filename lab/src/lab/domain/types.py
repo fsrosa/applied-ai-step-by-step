@@ -1,0 +1,296 @@
+"""Frozen records shared by every layer. They are also the on-disk cache format."""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Literal
+
+from lesson_contract import Measurement, MetricDef, Provenance
+from pydantic import BaseModel, ConfigDict, Field
+
+type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
+type ScoreValue = float | bool | None
+type Mode = Literal["live", "replay", "fake"]
+type CallKind = Literal["chat", "embed", "rerank"]
+type SampleStatus = Literal["ok", "transport_error", "crash"]
+type RunStatus = Literal["running", "complete", "aborted"]
+type SpendKind = Literal["run", "warmup", "doctor", "prepare", "judge"]
+
+JUDGE_ROLE = "judge"
+PREPARE_ROLE = "prepare"
+WARMUP_ROLE = "warmup"
+OVERHEAD_ROLES = frozenset({JUDGE_ROLE, PREPARE_ROLE, WARMUP_ROLE})
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+# --- Gateway messages ---------------------------------------------------------------------
+
+
+class ToolCall(Record):
+    id: str
+    name: str
+    arguments: str  # raw string as the model produced it; parse failures are data
+
+
+class Message(Record):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | None = None
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None
+    name: str | None = None
+
+
+class ToolSpec(Record):
+    name: str
+    description: str
+    parameters: dict[str, JSON]
+
+
+class Usage(Record):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_prompt_tokens: int = 0
+    reasoning_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def __add__(self, other: Usage) -> Usage:
+        return Usage(
+            prompt_tokens=self.prompt_tokens + other.prompt_tokens,
+            completion_tokens=self.completion_tokens + other.completion_tokens,
+            cached_prompt_tokens=self.cached_prompt_tokens + other.cached_prompt_tokens,
+            reasoning_tokens=self.reasoning_tokens + other.reasoning_tokens,
+        )
+
+
+class ChatRequest(Record):
+    role: str
+    alias: str
+    messages: tuple[Message, ...]
+    tools: tuple[ToolSpec, ...] = ()
+    tool_choice: str | None = None
+    response_format: JSON = None
+    temperature: float = 0.0
+    seed: int | None = None
+    max_tokens: int | None = None
+    extra: dict[str, JSON] = Field(default_factory=dict)
+
+
+class ChatResult(Record):
+    content: str | None
+    tool_calls: tuple[ToolCall, ...] = ()
+    finish_reason: str | None = None
+    usage: Usage
+    ttft_ms: float | None
+    latency_ms: float
+    upstream_model: str
+    system_fingerprint: str | None = None
+    gateway_cost_usd: float | None = None
+    cache_hit: bool = False
+
+
+class FakeReply(Record):
+    """A scripted gateway reply for tests and offline previews (`lab run --fake`)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
+
+    content: str | None = None
+    tool_calls: tuple[ToolCall, ...] = ()
+    usage: Usage | None = None
+    latency_ms: float | None = None
+    upstream_model: str | None = None
+    cache_hit: bool = False
+    error: Exception | None = None  # raised instead of answering (a TransportError)
+
+
+class EmbedResult(Record):
+    vectors: tuple[tuple[float, ...], ...]
+    usage: Usage
+    latency_ms: float
+    upstream_model: str
+
+
+class RerankItem(Record):
+    index: int
+    score: float
+
+
+class RerankResult(Record):
+    items: tuple[RerankItem, ...]
+    usage: Usage
+    latency_ms: float
+    upstream_model: str
+
+
+# --- Measurement records ------------------------------------------------------------------
+
+
+class CallRecord(Record):
+    kind: CallKind
+    role: str
+    alias: str
+    upstream_model: str
+    usage: Usage
+    ttft_ms: float | None = None
+    latency_ms: float
+    offset_ms: float = 0.0
+    finish_reason: str | None = None
+    transport_attempts: int = 1
+    request_hash: str = ""
+    gateway_cost_usd: float | None = None
+    cache_hit: bool = False
+
+
+class SampleRecord(Record):
+    sample_id: str
+    stratum: str = ""
+    status: SampleStatus
+    output: JSON = None
+    scores: dict[str, ScoreValue] = Field(default_factory=dict)
+    calls: list[CallRecord] = Field(default_factory=list)
+    tool_calls: int = 0
+    wall_ms: float = 0.0
+    excluded_ms: float = 0.0
+    error: str | None = None
+    trace_id: str | None = None
+
+
+class RunConfig(Record):
+    """Everything that changes a measurement. Sample count is deliberately absent."""
+
+    lesson_id: str
+    variant_id: str
+    variant_version: str
+    variant_params: dict[str, JSON] = Field(default_factory=dict)
+    roles: dict[str, str]  # role -> gateway alias
+    upstreams: dict[str, str]  # alias -> upstream model id
+    dataset_revision: str
+    sample_seed: int
+    stratify: bool
+    temperature: float = 0.0
+    seed: int | None = None
+    max_tokens: int | None = None
+    today: dt.date | None = None  # the lesson's reference date, when prompts depend on it
+    concurrency: int
+    prepare_version: str = "1"
+    measurement_version: str = "1"
+
+
+class RunManifest(Record):
+    config: RunConfig
+    config_hash: str
+    mode: Mode
+    lab_commit: str
+    dirty: bool
+    started_at: dt.datetime
+    finished_at: dt.datetime | None = None
+    status: RunStatus
+    abort_reason: str | None = None
+    pricing_version: str
+    variant_source_digest: str
+    sample_ids: list[str]  # selected sample, in selection order
+
+
+class RunKey(Record):
+    lesson_id: str
+    variant_id: str
+    config_hash: str
+
+
+# --- Pricing and budget -------------------------------------------------------------------
+
+
+class Price(Record):
+    input_per_mtok: float
+    cached_input_per_mtok: float | None = None
+    output_per_mtok: float = 0.0
+    list_input_per_mtok: float | None = None
+    list_cached_input_per_mtok: float | None = None
+    list_output_per_mtok: float | None = None
+
+    def listed(self) -> Price:
+        """The undiscounted price (falls back to the billed one where no list price is set)."""
+        return Price(
+            input_per_mtok=self.list_input_per_mtok or self.input_per_mtok,
+            cached_input_per_mtok=self.list_cached_input_per_mtok or self.cached_input_per_mtok,
+            output_per_mtok=self.list_output_per_mtok or self.output_per_mtok,
+        )
+
+
+class PricingTable(Record):
+    version: str
+    source: str = ""
+    models: dict[str, Price]
+
+
+class BudgetLimits(Record):
+    max_usd: float
+    total_max_usd: float
+    max_tokens: int
+
+
+class SpendEntry(Record):
+    ts: dt.datetime
+    lesson: str
+    variant: str | None = None
+    config_hash: str | None = None
+    kind: SpendKind
+    mode: Mode
+    usd: float
+    prompt_tokens: int
+    completion_tokens: int
+    pricing_version: str
+
+
+class LineEstimate(Record):
+    label: str  # variant id, or "warmup" / "prepare" / "judge"
+    samples: int
+    prompt_tokens: int
+    completion_tokens: int
+    usd: float
+    list_usd: float | None = None
+
+
+class BudgetEstimate(Record):
+    lines: list[LineEstimate]
+    safety_factor: float
+    total_usd: float
+    total_tokens: int
+    list_total_usd: float | None = None
+
+
+# --- Results handed to build_lesson -------------------------------------------------------
+
+
+class VariantResult(Record):
+    variant_id: str
+    sample_size: int
+    metrics: dict[str, float | None]
+    diagnostics: dict[str, JSON] = Field(default_factory=dict)
+    trace_url: str | None = None
+    manifest: RunManifest
+    records: list[SampleRecord]
+
+
+class MeasuredStep(Record):
+    metrics: dict[str, float | None]
+    measurement: Measurement
+    trace_url: str | None
+
+
+class LessonResults(Record):
+    lesson_id: str
+    variants: dict[str, VariantResult]
+    provenance: Provenance
+    metrics: list[MetricDef] = Field(default_factory=list)  # the lesson's chips, in order
+
+    def metric(self, metric_id: str) -> MetricDef:
+        for m in self.metrics:
+            if m.id == metric_id:
+                return m
+        raise KeyError(f"no metric definition '{metric_id}'")
