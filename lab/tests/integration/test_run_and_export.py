@@ -235,3 +235,11 @@ async def test_a_live_run_replaces_fake_records(tmp_path: Path) -> None:
     h.deps.mode = "live"
     summary = await run_lesson(LESSON, RunOptions(sample=5), h.deps)
     assert [v.measured for v in summary.variants] == [5, 5]
+
+
+async def test_export_refuses_a_lesson_missing_from_the_catalog(tmp_path: Path) -> None:
+    h = harness.make(tmp_path, responder=fake_responder, lesson_ids=("other-lesson",))
+    await run_lesson(LESSON, RunOptions(), h.deps)
+    report = export_lesson(LESSON, h.deps, h.io)
+    assert _codes(report) == [codes.UNKNOWN_LESSON]
+    assert not (tmp_path / "lessons" / "toy-lesson.json").exists()

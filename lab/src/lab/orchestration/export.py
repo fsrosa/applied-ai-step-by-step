@@ -182,6 +182,14 @@ def export_lesson(
         report.issues.append(
             LabIssue(codes.CONTRACT_INVALID, f"built lesson id '{built.id}' is not '{lesson.id}'")
         )
+    catalog_ids = {e.id for t in io.read_catalog().tracks for e in t.lessons}
+    if lesson.id not in catalog_ids:
+        report.issues.append(
+            LabIssue(
+                codes.UNKNOWN_LESSON,
+                f"'{lesson.id}' is not in {io.lessons_dir / 'catalog.json'}; nothing written",
+            )
+        )
     if not report.ok or opts.check_only:
         return report
 
