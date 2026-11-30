@@ -1,0 +1,66 @@
+# Todo: Site
+
+Inside-out, phased. Each phase ends green (`npm run lint && npm run typecheck && npm test`) and is committed atomically by the orchestrator. Spec: `spec.md`; acceptance: `scenarios.md`.
+
+## Preparation
+- [ ] Confirm the plan: answer open questions in `spec.md` §9, decide on contract change requests §8, run `/grill-plan-wap`, set `state: confirmed`.
+- [ ] Verify the contract artifacts exist on `main`: `contract/ts/lesson.ts`, `contract/ts/catalog.ts`, `contract/fixtures/structured-outputs-tool-calling.example.json`, `lessons/catalog.json`; note the exact exported type names from `json2ts`.
+- [ ] Node 22 (`>= 22.23.4`, Astro 7 engines) and npm available; `site/.nvmrc`.
+
+## Phase 0: Scaffold (no features)
+- [ ] `site/package.json` (exact pinned versions, `engines.node: "22.x"`), `astro.config.mjs` (static, React, `vite.server.fs.allow: [".."]`, `@contract` alias), `tsconfig.json` (strictest, `paths`, include `../contract/ts`), ESLint (typescript-eslint, astro, jsx-a11y, `no-restricted-imports` for `src/domain/**`), Prettier, Vitest (node for domain, jsdom for islands), Playwright config (preview server, 4 projects).
+- [ ] `src/styles/tokens.css`, `fonts.css`, `global.css` from `design.md`; empty `BaseLayout`; `npm run build` produces an empty home page.
+- [ ] `.gitignore` additions; `.env.example` variables.
+
+## Phase 1: Layer 1 derivers + unit tests (test first)
+- [ ] 1.1 `timing.ts`, `tokens.ts` + `tokens.test.ts` (CSS/TS parity, contrast table).
+- [ ] 1.2 `metrics.ts` (`formatNumber`, formatting, delta, classification, chip models, tween) + tests, including every vector in `contract/fixtures/format-vectors.json` (ask the contract owner if the file is not on `main` yet).
+- [ ] 1.3 `markdown.ts` + tests (fixture strings and edge cases).
+- [ ] 1.4 `catalog-nav.ts` (`contentModeFrom`, `buildNavigation`, `prevNext`, `lessonPosition`) + tests.
+- [ ] 1.5 `geometry.ts` (incl. `layoutWarnings`) + `label-fit.ts` + tests.
+- [ ] 1.6 `scene-diff.ts` + tests.
+- [ ] 1.7 `transition-plan.ts` (`planTransition`, `sampleTransition`) + tests.
+- [ ] 1.8 `flow-schedule.ts` (`scheduleFlows`, `sampleFlows`, `activeWire`, `sequenceItems`) + tests.
+- [ ] 1.9 `player.ts` (reducer, `resolveStepIndex`, `stepSearch`, `keyToAction`, `swipeToAction`, `goalsReached`) + tests.
+- [ ] 1.10 `scene-description.ts`, `lesson-meta.ts`, `og-scene.ts` + tests.
+- [ ] 1.11 `__fixtures__/builders.ts` with the variants listed in spec §4; every deriver test uses the example fixture or a builder, never empty arrays.
+- [ ] Coverage of `src/domain/**` ≥ 90% lines.
+
+## Phase 2: Layer 2 orchestration
+- [ ] 2.1 `src/content/site-content.ts` (`getSiteContent`, `getLessonPageProps`) over a stubbed source; unit test lesson resolution order (lessons file before fixture) and preview-only fixtures.
+- [ ] 2.2 `src/player/usePlayer.ts`, `useStageClock.ts`, `useReducedMotion.ts`, `useInView.ts`, `useMetricTween.ts`; hook tests with fake timers / mocked rAF for pause, off-screen suspend, reduced motion.
+
+## Phase 3: Layer 3 adapters
+- [ ] 3.1 `src/content/sources.ts` (glob lessons, catalog, fixtures; `schema_version` gate; missing fixtures dir allowed).
+- [ ] 3.2 `src/content/highlight.ts` (Shiki CSS-variables theme from tokens).
+- [ ] 3.3 `src/lib/theme-init.ts` (inline pre-paint), `theme-toggle.ts`, `analytics.ts` (production + opt-in only).
+- [ ] 3.4 `src/og/render.ts` (satori + resvg, static Plex WOFF) and `og/[id].png.ts`, `og/default.png.ts`.
+
+## Phase 4: Layer 4 UI
+- [ ] 4.1 Static shell: `BaseHead`, `SiteHeader`, `Wordmark` (mark + wordmark SVG), `Sidebar` + dialog drawer, `Footer`, `SkipLink`, `/404`.
+- [ ] 4.2 Diagram components: `Defs` (markers per link style), `icons.ts` (26 kinds; 5 custom glyphs), `EntityNode`, `LinkPath`, `GroupBox`, `FlowLayer`, `DiagramStage` (frame rendering, reduced-motion order markers, `<desc>`, text view), `StageToolbar`, `WireReadout`, `SequenceList`, `FlowLegend`. Component tests.
+- [ ] 4.3 `MetricHud`, `MetricChip` (tooltip button), component tests.
+- [ ] 4.4 `Stepper` (ruler with chapter segments), `GuidePanel` (`Inline`, `Callout`, `ChangesList`, `CodeBlock`, `InProduction`, `MeasurementLine`), `GoalsCard`, `MobileStepBar`, `ShortcutsDialog`, `LiveRegion`. Component tests.
+- [ ] 4.5 `LessonPlayer` island wiring + `/lessons/[id].astro` (`LessonHeader`, `PlaceholderBanner`, `ProvenanceCard`, `MetricDefinitions`, `LessonPager`, `NoscriptTranscript`, SEO).
+- [ ] 4.6 Home page (hero, static recap-scene preview, tracks grid, measurement method) and `/about` (method, author, stack, colophon incl. Lucide ISC and Plex OFL).
+- [ ] 4.7 `/dev/kitchen-sink` (preview only) with `src/dev/kitchen-sink.ts`; `layoutWarnings` overlay in preview.
+- [ ] 4.8 `robots.txt.ts`, sitemap (production only), `site.webmanifest`, favicon, generated apple-touch-icon.
+- [ ] 4.9 Design QA on the kitchen sink: both themes × 1440 / 1024 / 390 px; fix contrast/spacing.
+
+## Phase 5: End-to-end, accessibility, performance
+- [ ] 5.1 Playwright specs from spec §4 (navigation, player, metrics table for all 8 steps, banner, theme, mobile, production smoke).
+- [ ] 5.2 `a11y.spec.ts` with axe on all pages, both themes; manual VoiceOver + NVDA + keyboard-only pass on one lesson.
+- [ ] 5.3 `scripts/check-budget.mjs` (gzip sizes per page vs spec §3.4) and `lighthouserc.json` (≥ 0.95 per category, `/` and lesson page).
+
+## Phase 6: CI and deployment
+- [ ] 6.1 `.github/workflows/site.yml` (check, build, e2e, lighthouse) with path filters and npm cache.
+- [ ] 6.2 `site/vercel.json`; create the Vercel project (root `site`, include files outside root, Node 22.x); set `PUBLIC_SITE_URL`, `PUBLIC_REPO_URL`, optional `PUBLIC_ANALYTICS`.
+- [ ] 6.3 Verify: PR → preview deployment with preview content and `noindex`; lessons-only commit triggers a deploy; lab-only commit is skipped.
+- [ ] 6.4 Root `README.md` "Site" section; `Makefile` `site-dev`, `site-check` targets (coordinate with the contract's Makefile).
+- [ ] 6.5 Promote `architecture.md` to `docs/architecture/site/lesson-player.md`.
+
+## Verification & Polish
+- [ ] Run the full suite: lint, typecheck, Vitest, both builds, Playwright, Lighthouse CI.
+- [ ] Verify every acceptance item in `scenarios.md` (1–16) with the example fixture and builders.
+- [ ] Run `/review-wap` (independent review against this plan).
+- [ ] Launch checklist in `launch.md` (human decision to go live).
