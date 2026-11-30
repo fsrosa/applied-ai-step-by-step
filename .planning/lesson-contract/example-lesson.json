@@ -1,0 +1,569 @@
+{
+  "schema_version": 1,
+  "id": "structured-outputs-tool-calling",
+  "title": "Structured outputs & tool calling",
+  "summary": "From \"reply in JSON\" to strict schemas, validation with retry, and a tool-calling loop that stays accurate as the toolset grows.",
+  "level": "intermediate",
+  "minutes": 12,
+  "layout": { "cols": 5, "rows": 3 },
+  "metrics": [
+    {
+      "id": "parse_failure_rate",
+      "label": "Parse failures",
+      "description": "Share of responses that could not be parsed into the expected call (invalid JSON or missing required keys).",
+      "format": "percent",
+      "precision": 1,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "success_rate",
+      "label": "Correct calls",
+      "description": "Share of requests whose final function call matches the expected call (BFCL AST check: right function, right argument values).",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median end-to-end time from user request to final answer, including retries and tool execution.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "tokens_per_request",
+      "label": "Tokens / request",
+      "description": "Mean prompt + completion tokens across all LLM calls needed for one user request.",
+      "format": "integer",
+      "precision": 0,
+      "unit": "tokens",
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k requests",
+      "description": "Mean model cost for 1,000 user requests at the gateway's configured prices.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "llm_calls_per_request",
+      "label": "LLM calls / request",
+      "description": "Mean number of model calls per user request (retries and tool-loop turns included).",
+      "format": "decimal",
+      "precision": 2,
+      "unit": "calls",
+      "better": "down"
+    }
+  ],
+  "goals": [
+    { "text": "Why \"reply only with JSON\" breaks in production", "step": "prompt-and-pray" },
+    { "text": "JSON mode vs strict schema-constrained output", "step": "strict-schema" },
+    { "text": "Validation with retry as the correctness layer", "step": "validate-and-retry" },
+    { "text": "How a native tool-calling loop works", "step": "native-tool-calling" },
+    { "text": "Keeping large toolsets accurate and cheap", "step": "tool-shortlist" }
+  ],
+  "steps": [
+    {
+      "id": "prompt-and-pray",
+      "short": "Prompt & pray",
+      "chapter": "problem",
+      "title": "\"Reply only with JSON\" is a wish, not a contract",
+      "body": [
+        "A user asks *\"Cheapest flight from Lisbon to Berlin on Friday?\"*. The app needs a call it can execute: `search_flights(origin, destination, date)`.",
+        "The first version just asks the model nicely to answer in JSON and calls `json.loads` on whatever comes back. **12%** of responses do not parse: a friendly preamble, a trailing comment, a missing brace."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "A prompt instruction changes probabilities, not guarantees. At scale, a 12% failure rate is a pager alert."
+      },
+      "changes": [
+        { "op": "add", "text": "System prompt asks for JSON" },
+        { "op": "add", "text": "json.loads on the raw response" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "resp = llm.invoke([\n    (\"system\", \"Reply ONLY with JSON: {origin, destination, date}\"),\n    (\"user\", question),\n])\nquery = json.loads(resp.content)  # raises on preambles and trailing text\nflights = search_flights(**query)",
+        "caption": "Prompt-only extraction"
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.12,
+        "success_rate": 0.61,
+        "latency_p50_ms": 1180,
+        "tokens_per_request": 610,
+        "cost_per_1k_usd": 0.31,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": { "variant": "prompt_only", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "FastAPI", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [] },
+          { "id": "validator", "kind": "validator", "label": "json.loads", "sublabel": null, "col": 2, "row": 0, "status": "error", "badges": [{ "text": "12% fail", "tone": "bad" }] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": null, "col": 2, "row": 2, "status": "muted", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "parse", "style": "solid", "arrow": "end" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": null, "style": "muted", "arrow": "end" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "prompt", "path": ["app", "llm"], "kind": "request", "label": "reply only with JSON", "payload": null, "order": 1, "duration_ms": null },
+          { "id": "answer", "path": ["llm", "app"], "kind": "response", "label": null, "payload": "Sure! Here is the JSON you asked for: {\"origin\": \"LIS\", …", "order": 2, "duration_ms": null },
+          { "id": "parse", "path": ["app", "validator"], "kind": "error", "label": "JSONDecodeError", "payload": null, "order": 3, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "json-mode",
+      "short": "JSON mode",
+      "chapter": "technique",
+      "title": "JSON mode: always valid JSON, not always your JSON",
+      "body": [
+        "Setting `response_format={\"type\": \"json_object\"}` makes the provider emit syntactically valid JSON. Parse failures drop from 12% to **1.5%** (the rest are truncated outputs).",
+        "But the model still picks its own keys. It returns `from` and `when` instead of `origin` and `date`, and the tool call blows up one hop later."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "JSON mode guarantees syntax, not shape. A KeyError downstream is the same incident with a different stack trace."
+      },
+      "changes": [
+        { "op": "update", "text": "LLM constrained to valid JSON" },
+        { "op": "update", "text": "Parse failures 12% to 1.5%" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "json_llm = llm.bind(response_format={\"type\": \"json_object\"})\nquery = json.loads(json_llm.invoke(messages).content)\nflights = search_flights(**query)  # KeyError: 'origin'",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.015,
+        "success_rate": 0.68,
+        "latency_p50_ms": 1150,
+        "tokens_per_request": 640,
+        "cost_per_1k_usd": 0.32,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": { "variant": "json_mode", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "FastAPI", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [{ "text": "json_object", "tone": "info" }] },
+          { "id": "validator", "kind": "validator", "label": "json.loads", "sublabel": null, "col": 2, "row": 0, "status": "warning", "badges": [{ "text": "1.5% fail", "tone": "warning" }] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": null, "col": 2, "row": 2, "status": "error", "badges": [{ "text": "KeyError", "tone": "bad" }] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": "json_object", "style": "solid", "arrow": "both" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "parse", "style": "solid", "arrow": "end" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": null, "style": "solid", "arrow": "end" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "prompt", "path": ["app", "llm"], "kind": "request", "label": "json_object mode", "payload": null, "order": 1, "duration_ms": null },
+          { "id": "answer", "path": ["llm", "app"], "kind": "response", "label": null, "payload": "{\"from\": \"LIS\", \"to\": \"BER\", \"when\": \"Friday\"}", "order": 2, "duration_ms": null },
+          { "id": "parse", "path": ["app", "validator"], "kind": "request", "label": "parses fine", "payload": null, "order": 3, "duration_ms": null },
+          { "id": "call", "path": ["app", "tool"], "kind": "error", "label": "KeyError: 'origin'", "payload": null, "order": 4, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "strict-schema",
+      "short": "Strict schema",
+      "chapter": "technique",
+      "title": "Strict schemas: the shape is no longer negotiable",
+      "body": [
+        "Define the call as a Pydantic model and pass it as a strict JSON Schema. The provider constrains decoding to that schema, so every response has exactly `origin`, `destination` and an ISO `date`.",
+        "Parse failures hit **0%** and correct calls jump to **79%**. The extra schema tokens cost about 90 ms at p50. What remains is harder: valid JSON with the wrong values."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Field descriptions in the schema are prompt text. \"IATA airport code\" on origin fixed more errors than any system-prompt tweak."
+      },
+      "changes": [
+        { "op": "add", "text": "FlightQuery schema, strict mode" },
+        { "op": "update", "text": "json.loads replaced by Pydantic" },
+        { "op": "update", "text": "Parse failures 1.5% to 0%" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class FlightQuery(BaseModel):\n    origin: str = Field(description=\"IATA airport code, e.g. LIS\")\n    destination: str = Field(description=\"IATA airport code\")\n    date: dt.date = Field(description=\"Departure date, ISO 8601\")\n\nextractor = llm.with_structured_output(FlightQuery, method=\"json_schema\", strict=True)\nquery = extractor.invoke(messages)  # always a FlightQuery",
+        "caption": "LangChain structured output with a strict JSON Schema"
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.79,
+        "latency_p50_ms": 1240,
+        "tokens_per_request": 820,
+        "cost_per_1k_usd": 0.38,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": { "variant": "strict_schema", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "FastAPI", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [{ "text": "strict", "tone": "info" }] },
+          { "id": "schema", "kind": "document", "label": "FlightQuery", "sublabel": "JSON Schema", "col": 4, "row": 0, "status": "active", "badges": [] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "FlightQuery", "col": 2, "row": 0, "status": "active", "badges": [{ "text": "0% parse fail", "tone": "good" }] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": null, "col": 2, "row": 2, "status": "active", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": "strict: true", "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "validate", "style": "solid", "arrow": "end" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": null, "style": "solid", "arrow": "both" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "prompt", "path": ["app", "llm"], "kind": "request", "label": "schema-constrained", "payload": null, "order": 1, "duration_ms": null },
+          { "id": "answer", "path": ["llm", "app"], "kind": "response", "label": null, "payload": "{\"origin\": \"LIS\", \"destination\": \"BER\", \"date\": \"2026-12-04\"}", "order": 2, "duration_ms": null },
+          { "id": "validate", "path": ["app", "validator"], "kind": "request", "label": "valid", "payload": null, "order": 3, "duration_ms": null },
+          { "id": "call", "path": ["app", "tool"], "kind": "request", "label": null, "payload": "search_flights(\"LIS\", \"BER\", 2026-12-04)", "order": 4, "duration_ms": null },
+          { "id": "result", "path": ["tool", "app"], "kind": "response", "label": "3 flights", "payload": null, "order": 5, "duration_ms": null },
+          { "id": "reply", "path": ["app", "user"], "kind": "response", "label": null, "payload": "Cheapest: 07:10, €89", "order": 6, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "validate-and-retry",
+      "short": "Validate & retry",
+      "chapter": "technique",
+      "title": "Business rules plus one retry with the error message",
+      "body": [
+        "Most remaining failures are *plausible* values: \"Friday\" resolved to last Friday, a city name instead of an airport code. Add validators for rules the schema cannot express, and on failure send the validation error back to the model once.",
+        "Correct calls rise to **87%**. Only 9% of requests retry, so p50 moves by just 70 ms; the cost lands in the tail."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Retry with the exact validation error, not a generic \"try again\". The error message is the most useful prompt you will write."
+      },
+      "changes": [
+        { "op": "add", "text": "Validators: future date, IATA code" },
+        { "op": "add", "text": "One retry with the validation error" },
+        { "op": "update", "text": "Correct calls 79% to 87%" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class FlightQuery(BaseModel):\n    ...\n    @field_validator(\"date\")\n    @classmethod\n    def in_future(cls, v: dt.date) -> dt.date:\n        if v < dt.date.today():\n            raise ValueError(\"date is in the past; resolve weekdays forward\")\n        return v\n\ntry:\n    query = extractor.invoke(messages)\nexcept ValidationError as err:\n    query = extractor.invoke(messages + [(\"user\", f\"Fix this: {err}\")])",
+        "caption": null
+      },
+      "in_production": [
+        "In document-extraction pipelines, strict schemas removed parse errors entirely, but most incidents came from valid-but-wrong values: dates resolved in the wrong timezone, amounts in the wrong currency. Business-rule validators with a single retry caught most of them.",
+        "Anything that failed twice went to a human review queue instead of a third retry. Repeated retries mostly burned tokens on inputs that were genuinely ambiguous."
+      ],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.87,
+        "latency_p50_ms": 1310,
+        "tokens_per_request": 905,
+        "cost_per_1k_usd": 0.43,
+        "llm_calls_per_request": 1.09
+      },
+      "measurement": { "variant": "validate_retry", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "FastAPI", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [{ "text": "strict", "tone": "info" }] },
+          { "id": "schema", "kind": "document", "label": "FlightQuery", "sublabel": "JSON Schema", "col": 4, "row": 0, "status": "idle", "badges": [] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "+ business rules", "col": 2, "row": 0, "status": "warning", "badges": [{ "text": "retry 9%", "tone": "warning" }] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": null, "col": 2, "row": 2, "status": "idle", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": "strict: true", "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "validate", "style": "solid", "arrow": "both" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": null, "style": "solid", "arrow": "both" }
+        ],
+        "flows": [
+          { "id": "attempt-1", "path": ["app", "llm"], "kind": "request", "label": "attempt 1", "payload": null, "order": 0, "duration_ms": null },
+          { "id": "answer-1", "path": ["llm", "app"], "kind": "response", "label": null, "payload": "{\"origin\": \"LIS\", \"destination\": \"BER\", \"date\": \"2026-11-27\"}", "order": 1, "duration_ms": null },
+          { "id": "validate-1", "path": ["app", "validator"], "kind": "error", "label": "date is in the past", "payload": null, "order": 2, "duration_ms": null },
+          { "id": "attempt-2", "path": ["app", "llm"], "kind": "request", "label": "retry + validation error", "payload": null, "order": 3, "duration_ms": null },
+          { "id": "answer-2", "path": ["llm", "app"], "kind": "response", "label": null, "payload": "{\"origin\": \"LIS\", \"destination\": \"BER\", \"date\": \"2026-12-04\"}", "order": 4, "duration_ms": null },
+          { "id": "validate-2", "path": ["app", "validator"], "kind": "request", "label": "valid", "payload": null, "order": 5, "duration_ms": null },
+          { "id": "call", "path": ["app", "tool"], "kind": "request", "label": null, "payload": "search_flights(\"LIS\", \"BER\", 2026-12-04)", "order": 6, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "native-tool-calling",
+      "short": "Tool calling",
+      "chapter": "technique",
+      "title": "Native tool calling: the model picks the function",
+      "body": [
+        "Real assistants have more than one action. Instead of extracting one fixed shape, bind the tools and let the model choose: it returns a `tool_call`, the app executes it, and the result goes back for a final answer.",
+        "Correct calls reach **89%**, but every request now costs about two LLM calls, so latency and tokens roughly double."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "The model never executes anything. It proposes a call; your code validates, executes and decides what to send back."
+      },
+      "changes": [
+        { "op": "update", "text": "Fixed schema replaced by 5 bound tools" },
+        { "op": "add", "text": "Second LLM call writes the answer" },
+        { "op": "update", "text": "Latency 1.3 s to 2.2 s" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "agent_llm = llm.bind_tools([search_flights, search_hotels, get_weather, convert_currency, book_flight], strict=True)\nmsg = agent_llm.invoke(messages)\nwhile msg.tool_calls:\n    messages.append(msg)\n    for call in msg.tool_calls:\n        result = TOOLS[call[\"name\"]].invoke(call[\"args\"])  # args validated by the tool schema\n        messages.append(ToolMessage(result, tool_call_id=call[\"id\"]))\n    msg = agent_llm.invoke(messages)",
+        "caption": "A minimal tool-calling loop"
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.89,
+        "latency_p50_ms": 2210,
+        "tokens_per_request": 1450,
+        "cost_per_1k_usd": 0.71,
+        "llm_calls_per_request": 2.1
+      },
+      "measurement": { "variant": "native_tools_5", "sample_size": 200 },
+      "trace_url": "https://langfuse.example.com/project/applied-ai/traces/placeholder-native-tools-5",
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "tool loop", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [{ "text": "2 calls", "tone": "neutral" }] },
+          { "id": "schema", "kind": "document", "label": "5 tool schemas", "sublabel": "bind_tools", "col": 4, "row": 0, "status": "active", "badges": [] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "tool args", "col": 2, "row": 0, "status": "idle", "badges": [] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": "1 of 5 tools", "col": 2, "row": 2, "status": "active", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": "tools=[…]", "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "validate args", "style": "solid", "arrow": "both" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": "execute", "style": "solid", "arrow": "both" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "turn-1", "path": ["app", "llm"], "kind": "request", "label": "messages + 5 tools", "payload": null, "order": 1, "duration_ms": null },
+          { "id": "tool-call", "path": ["llm", "app"], "kind": "response", "label": "tool_call", "payload": "search_flights({\"origin\": \"LIS\", \"destination\": \"BER\", \"date\": \"2026-12-04\"})", "order": 2, "duration_ms": null },
+          { "id": "execute", "path": ["app", "tool"], "kind": "request", "label": null, "payload": null, "order": 3, "duration_ms": null },
+          { "id": "tool-result", "path": ["tool", "app"], "kind": "response", "label": "3 flights", "payload": "[{\"dep\": \"07:10\", \"price_eur\": 89}, …]", "order": 4, "duration_ms": null },
+          { "id": "turn-2", "path": ["app", "llm"], "kind": "request", "label": "tool result", "payload": null, "order": 5, "duration_ms": null },
+          { "id": "final", "path": ["llm", "app"], "kind": "response", "label": "final answer", "payload": null, "order": 6, "duration_ms": null },
+          { "id": "reply", "path": ["app", "user"], "kind": "response", "label": null, "payload": "Cheapest is TAP at 07:10 for €89.", "order": 7, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "tool-sprawl",
+      "short": "Tool sprawl",
+      "chapter": "tradeoff",
+      "title": "48 tools: more capability, worse choices",
+      "body": [
+        "The product grows and the agent gets 48 tools. Every request now carries all 48 schemas: tokens per request more than triple and cost per 1k requests goes from $0.71 to **$2.12**.",
+        "Accuracy drops to **78%**. With near-duplicates like `search_flights` and `search_trains` in context, the model picks the wrong tool more often and burns extra turns recovering."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Tool schemas are prompt tokens on every call. Past a few dozen tools, you pay more to get worse answers."
+      },
+      "changes": [
+        { "op": "update", "text": "5 to 48 tools in every request" },
+        { "op": "update", "text": "Tokens 1,450 to 4,900" },
+        { "op": "update", "text": "Correct calls 89% to 78%" }
+      ],
+      "code": null,
+      "in_production": [
+        "Agents that started with a handful of tools tended to accumulate dozens as teams added integrations. The regressions were quiet: no errors, just more wrong-tool calls and higher bills, visible only once evals tracked tool selection per release."
+      ],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.78,
+        "latency_p50_ms": 2650,
+        "tokens_per_request": 4900,
+        "cost_per_1k_usd": 2.12,
+        "llm_calls_per_request": 2.4
+      },
+      "measurement": { "variant": "native_tools_48", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "tool loop", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "warning", "badges": [{ "text": "wrong tool 11%", "tone": "bad" }] },
+          { "id": "schema", "kind": "document", "label": "48 tool schemas", "sublabel": "bind_tools", "col": 4, "row": 0, "status": "warning", "badges": [{ "text": "~3.4k tokens", "tone": "bad" }] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "tool args", "col": 2, "row": 0, "status": "idle", "badges": [] },
+          { "id": "tool", "kind": "tool", "label": "search_trains", "sublabel": "wrong tool", "col": 2, "row": 2, "status": "error", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": "tools=[48]", "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "validate args", "style": "solid", "arrow": "both" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": "execute", "style": "solid", "arrow": "both" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "turn-1", "path": ["app", "llm"], "kind": "request", "label": "messages + 48 tools", "payload": null, "order": 1, "duration_ms": null },
+          { "id": "tool-call", "path": ["llm", "app"], "kind": "response", "label": "tool_call", "payload": "search_trains({\"from\": \"Lisbon\", \"to\": \"Berlin\", …})", "order": 2, "duration_ms": null },
+          { "id": "execute", "path": ["app", "tool"], "kind": "error", "label": "no trains LIS to BER", "payload": null, "order": 3, "duration_ms": null },
+          { "id": "turn-2", "path": ["app", "llm"], "kind": "request", "label": "error, try again", "payload": null, "order": 4, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "tool-shortlist",
+      "short": "Shortlist",
+      "chapter": "technique",
+      "title": "Shortlist tools per request",
+      "body": [
+        "Embed every tool description once. Per request, embed the user message and bind only the top 6 tools by similarity. The model sees a small, relevant menu again.",
+        "Correct calls recover to **88%** and tokens fall back to about 1,600. The shortlist lookup adds ~40 ms, far less than the 3,300 tokens it removes."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Write tool descriptions for retrieval: what the tool is for and when NOT to use it. They are now search documents."
+      },
+      "changes": [
+        { "op": "add", "text": "Tool shortlist (top 6 by embedding)" },
+        { "op": "update", "text": "48 to 6 tools per request" },
+        { "op": "update", "text": "Cost / 1k $2.12 to $0.79" }
+      ],
+      "code": {
+        "language": "python",
+        "source": "tool_index = InMemoryVectorStore.from_texts(\n    [t.description for t in ALL_TOOLS], embeddings, metadatas=[{\"name\": t.name} for t in ALL_TOOLS]\n)\n\ndef shortlist(question: str, k: int = 6) -> list[BaseTool]:\n    hits = tool_index.similarity_search(question, k=k)\n    return [TOOLS[h.metadata[\"name\"]] for h in hits]\n\nagent_llm = llm.bind_tools(shortlist(question), strict=True)",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.88,
+        "latency_p50_ms": 2290,
+        "tokens_per_request": 1620,
+        "cost_per_1k_usd": 0.79,
+        "llm_calls_per_request": 2.1
+      },
+      "measurement": { "variant": "tool_shortlist_6", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "tool loop", "col": 2, "row": 1, "status": "active", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "active", "badges": [] },
+          { "id": "schema", "kind": "document", "label": "6 tool schemas", "sublabel": "bind_tools", "col": 4, "row": 0, "status": "active", "badges": [{ "text": "~0.4k tokens", "tone": "good" }] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "tool args", "col": 2, "row": 0, "status": "idle", "badges": [] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": "1 of 6 tools", "col": 2, "row": 2, "status": "active", "badges": [] },
+          { "id": "shortlist", "kind": "retriever", "label": "Tool shortlist", "sublabel": "top 6 of 48", "col": 4, "row": 2, "status": "active", "badges": [{ "text": "+40 ms", "tone": "neutral" }] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": "tools=[6]", "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": "validate args", "style": "solid", "arrow": "both" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": "execute", "style": "solid", "arrow": "both" },
+          { "id": "app-shortlist", "source": "app", "target": "shortlist", "label": "embed query", "style": "solid", "arrow": "both" }
+        ],
+        "flows": [
+          { "id": "ask", "path": ["user", "app"], "kind": "request", "label": null, "payload": "Cheapest flight LIS to BER on Friday?", "order": 0, "duration_ms": null },
+          { "id": "lookup", "path": ["app", "shortlist"], "kind": "request", "label": "similarity search", "payload": null, "order": 1, "duration_ms": 40 },
+          { "id": "candidates", "path": ["shortlist", "app"], "kind": "response", "label": "6 tools", "payload": "search_flights, book_flight, get_airport, …", "order": 2, "duration_ms": null },
+          { "id": "turn-1", "path": ["app", "llm"], "kind": "request", "label": "messages + 6 tools", "payload": null, "order": 3, "duration_ms": null },
+          { "id": "tool-call", "path": ["llm", "app"], "kind": "response", "label": "tool_call", "payload": "search_flights({\"origin\": \"LIS\", \"destination\": \"BER\", \"date\": \"2026-12-04\"})", "order": 4, "duration_ms": null },
+          { "id": "execute", "path": ["app", "tool"], "kind": "request", "label": null, "payload": null, "order": 5, "duration_ms": null },
+          { "id": "tool-result", "path": ["tool", "app"], "kind": "response", "label": "3 flights", "payload": null, "order": 6, "duration_ms": null },
+          { "id": "reply", "path": ["app", "user"], "kind": "response", "label": null, "payload": "Cheapest is TAP at 07:10 for €89.", "order": 7, "duration_ms": null }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: guarantees in layers",
+      "body": [
+        "Each layer removes one class of failure: **strict schemas** remove parse errors, **validators with one retry** catch plausible-but-wrong values, **native tool calling** lets the model choose actions, and a **tool shortlist** keeps that choice accurate as the toolset grows.",
+        "Net effect versus the prompt-only start: correct calls 61% to 88%, parse failures 12% to 0%, at roughly twice the latency and 2.5x the cost per request."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Measure correctness on a fixed dataset at every change. Several steps here traded latency or cost for accuracy, and only the numbers make that trade explicit."
+      },
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "parse_failure_rate": 0.0,
+        "success_rate": 0.88,
+        "latency_p50_ms": 2290,
+        "tokens_per_request": 1620,
+        "cost_per_1k_usd": 0.79,
+        "llm_calls_per_request": 2.1
+      },
+      "measurement": { "variant": "tool_shortlist_6", "sample_size": 200 },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          { "id": "user", "kind": "client", "label": "User", "sublabel": null, "col": 0, "row": 1, "status": "idle", "badges": [] },
+          { "id": "app", "kind": "service", "label": "App", "sublabel": "tool loop", "col": 2, "row": 1, "status": "idle", "badges": [] },
+          { "id": "llm", "kind": "llm", "label": "LLM", "sublabel": "via LiteLLM", "col": 4, "row": 1, "status": "idle", "badges": [] },
+          { "id": "schema", "kind": "document", "label": "6 tool schemas", "sublabel": "strict", "col": 4, "row": 0, "status": "idle", "badges": [] },
+          { "id": "validator", "kind": "validator", "label": "Pydantic", "sublabel": "+ one retry", "col": 2, "row": 0, "status": "idle", "badges": [] },
+          { "id": "tool", "kind": "tool", "label": "search_flights", "sublabel": "1 of 6 tools", "col": 2, "row": 2, "status": "idle", "badges": [] },
+          { "id": "shortlist", "kind": "retriever", "label": "Tool shortlist", "sublabel": "top 6 of 48", "col": 4, "row": 2, "status": "idle", "badges": [] }
+        ],
+        "links": [
+          { "id": "user-app", "source": "user", "target": "app", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-llm", "source": "app", "target": "llm", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "schema-llm", "source": "schema", "target": "llm", "label": null, "style": "dashed", "arrow": "end" },
+          { "id": "app-validator", "source": "app", "target": "validator", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-tool", "source": "app", "target": "tool", "label": null, "style": "solid", "arrow": "both" },
+          { "id": "app-shortlist", "source": "app", "target": "shortlist", "label": null, "style": "solid", "arrow": "both" }
+        ],
+        "flows": [],
+        "groups": [
+          { "id": "guarantees", "label": "Correctness layers", "members": ["schema", "validator"] }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": true,
+    "run_date": "2026-11-30",
+    "lab_commit": "0000000",
+    "models": [
+      { "role": "generator", "name": "example-chat-model-small" },
+      { "role": "embedder", "name": "example-embedding-model" }
+    ],
+    "datasets": [
+      {
+        "name": "Berkeley Function Calling Leaderboard (BFCL) v3",
+        "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard",
+        "license": "Apache-2.0",
+        "subset": "simple + multiple (sampled)",
+        "sample_size": 200
+      }
+    ],
+    "notes": "PLACEHOLDER numbers for site development; not measured. Step 6 pads each request with distractor function schemas drawn from other BFCL samples to reach 48 tools. Costs use the gateway price table at run time."
+  }
+}

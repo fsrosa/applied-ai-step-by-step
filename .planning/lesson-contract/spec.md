@@ -1,0 +1,347 @@
+---
+state: draft
+complexity: complex
+ticket: N/A
+branch: main
+---
+
+# Specification: Lesson Contract
+
+## 1. Summary & Goals
+
+The lesson contract is the **only** boundary between `lab/` (Python; measures real runs and exports `lessons/<id>.json`) and `site/` (Astro + React islands; replays JSON, never calls an LLM). It defines:
+
+1. The **lesson document**: metadata, metric definitions, steps, a scene snapshot per step, per-step measured metric values, and provenance.
+2. The **catalog document** (`lessons/catalog.json`): tracks and lesson entries with `ready | coming_soon` status for the sidebar.
+3. **Validation rules** beyond the shape (cross-references, chapter order, metric completeness), implemented as pure derivers.
+4. **Generated artifacts**: JSON Schema and TypeScript types, plus a CI-able `check` that fails on stale generated files or any invalid file in `lessons/`.
+5. **Replay semantics**: how the site must interpret a step transition, so lab and site agree without sharing code.
+
+Goals:
+- Lab and site can be built in parallel against this spec and `example-lesson.json` (shipped later as `contract/fixtures/structured-outputs-tool-calling.example.json`).
+- Expressive enough for all 9 v1 lessons (see §8) while staying hand-authorable.
+- Every displayed number is auditable back to a model, dataset, run date and lab commit.
+
+Non-goals: rendering, icons, colours, animation timing (site concerns); how the lab measures (lab concern); i18n.
+
+Reference findings that shaped this design: `.planning/lesson-contract/research.md`.
+
+---
+
+## 2. Data Model (source of truth: Pydantic v2 in `contract/`)
+
+Conventions for every model:
+- `ConfigDict(extra="forbid", frozen=True, json_schema_serialization_defaults_required=True)`. Unknown keys fail.
+- JSON keys are `snake_case` (same in Python and TS; no aliasing).
+- Optional blocks are `X | None` (serialized as `null`, never omitted). Optional lists default to `[]`. Exported files therefore always contain every key, and the generated TS types have no `?:` fields; the site never handles `undefined`.
+- Ids (lesson, step, metric, entity, link, flow, group, track) match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`, max 64 chars.
+- Text fields: `body`, `callout.text`, `in_production`, `goals[].text` accept **restricted inline Markdown**: `` `code` ``, `**bold**`, `*em*`, `[text](https://…)`. Raw HTML is rejected (rule L14). All other strings are plain text.
+
+### 2.1 Lesson (`lessons/<id>.json`)
+
+| Field | Type | Notes |
+|---|---|---|
+| `schema_version` | `Literal[1]` | Integer major version. Bumped only on a breaking change; additive changes keep it. |
+| `id` | id | Must equal the file name stem (rule X3). |
+| `title` | str, 3..80 | |
+| `summary` | str, 10..240 | One sentence; also used as meta description. |
+| `level` | `beginner \| intermediate \| advanced` | |
+| `minutes` | int, 1..60 | Reading time. |
+| `layout` | `Layout` | Grid size shared by all steps. |
+| `metrics` | `list[MetricDef]`, 1..8 | Declared order = chip order. |
+| `goals` | `list[Goal]`, 1..6 | "What you will see" list, each linked to a step. |
+| `steps` | `list[Step]`, 3..12 | Reading order. |
+| `provenance` | `Provenance` | Auditability of all numbers. |
+
+`Layout`: `{ cols: int 1..12, rows: int 1..8 }`. Entities occupy one cell; `(col, row)` is zero-based with `(0, 0)` top-left. The site scales the grid to its viewport; no auto-layout.
+
+`Goal`: `{ text: str, step: step_id }`.
+
+### 2.2 Metrics
+
+`MetricDef`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | id | e.g. `latency_p50_ms`. |
+| `label` | str, ≤ 24 | Chip label, e.g. `Latency p50`. |
+| `description` | str | Tooltip: what is measured and how (aggregation, sample). |
+| `format` | `integer \| decimal \| percent \| duration_ms \| usd` | Drives display. |
+| `precision` | int, 0..6 | Decimal places for display. |
+| `unit` | str \| null | Suffix for `integer`/`decimal` (`tokens`, `calls`). Must be `null` for `percent`, `duration_ms`, `usd` (rule L17). |
+| `better` | `up \| down` | Direction of improvement; drives delta colouring. |
+
+Value conventions (rule L17): all values ≥ 0; `percent` stored as a **fraction 0..1** (display ×100); `duration_ms` in milliseconds; `usd` in dollars. Recommended canonical metrics for the lab: `tokens_per_request`, `ttft_ms`, `latency_p50_ms`, `latency_p95_ms`, `cost_per_1k_usd` (cost per 1,000 requests; per-request costs are too small to read), `recall_at_k`, `mrr`, `faithfulness`, `parse_failure_rate`, `llm_calls_per_request`, `tool_calls_per_task`, `success_rate`. The ids are a recommendation, not an enum: each lesson declares its own.
+
+Per-step values: `Step.metrics: dict[metric_id, float | None]`. **Exactly** the declared metric ids, no more, no fewer (rule L4). `null` means "not measured at this step" (e.g. a problem step before the pipeline exists) and renders as `—`.
+
+### 2.3 Step
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | id | Stable anchor (deep links, goals). Unique in lesson. |
+| `short` | str, ≤ 20 | Stepper label. |
+| `chapter` | `problem \| technique \| tradeoff \| recap` | Ordering rule L5. |
+| `title` | str, ≤ 80 | |
+| `body` | `list[str]`, 1..4 | Paragraphs, inline Markdown. |
+| `callout` | `Callout \| None` | `{ kind: insight \| tip \| warning, text }`. |
+| `changes` | `list[Change]`, 0..6 | `{ op: add \| remove \| update, text ≤ 80 }`. Authored "what changed vs previous step"; not derived. |
+| `code` | `CodeSnippet \| None` | `{ language: python \| typescript \| json \| yaml \| bash \| sql \| text, source, caption: str \| None }`. `source` ≤ 40 lines (rule L21). |
+| `in_production` | `list[str]` | Paragraphs of generic real-world experience; `[]` = none. At least one step per lesson must have it (rule L15). |
+| `metrics` | `dict[str, float \| None]` | See §2.2. |
+| `measurement` | `Measurement \| None` | `{ variant: id, sample_size: int ≥ 1 }`: which lab variant produced this step's numbers, over how many samples. Required when any metric value in the step is non-null (rule L22). |
+| `trace_url` | `str \| None` | Optional Langfuse trace for this step's variant. Must start with `https://` (rule L20). Site hides the link when `null`. |
+| `scene` | `Scene` | Full snapshot (not a diff). |
+
+### 2.4 Scene
+
+`Scene`: `{ entities: list[Entity], links: list[Link], flows: list[Flow], groups: list[Group] }`.
+
+**Entity** (persists by `id` across steps; the site animates enter/move/update/exit by diffing ids, see §5):
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | id | Unique in scene. Same id across steps must keep the same `kind` (rule L16). |
+| `kind` | `EntityKind` | Semantic type; site maps to an icon. |
+| `label` | str, ≤ 24 | |
+| `sublabel` | str \| None, ≤ 32 | e.g. `via LiteLLM`, `top-6 by embedding`. |
+| `col`, `row` | int ≥ 0 | Within `layout` (rule L10). One entity per cell per step. |
+| `status` | `idle \| active \| warning \| error \| muted` | Default `idle`. `active` = on the hot path now; `muted` = present but not in use. |
+| `badges` | `list[Badge]`, 0..3 | `{ text ≤ 24, tone: neutral \| info \| good \| warning \| bad }`. |
+
+`EntityKind` enum (26): `client, human, service, llm, agent, tool, mcp_server, gateway, cache, guardrail, validator, retriever, search_index, vector_db, database, embedder, reranker, processor, ocr, document, dataset, evaluator, observability, checkpointer, queue, generic`.
+
+"New" and "removed" are **not** statuses: they are derived by the site from the diff (an entity absent from the next snapshot cannot carry a state).
+
+**Link** (persists by `id`, undirected identity, directed drawing):
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | id | Unique in scene. |
+| `source`, `target` | entity id | Must exist in the same scene (rule L7). No self-loops. At most one link per unordered entity pair (rule L8). |
+| `label` | str \| None, ≤ 32 | |
+| `style` | `solid \| dashed \| muted \| broken` | `dashed` = conditional/optional edge (e.g. LangGraph conditional edge, async telemetry); `muted` = exists but unused this step; `broken` = failed dependency (e.g. primary model down). |
+| `arrow` | `end \| both \| none` | Drawing hint, `end` points at `target`. |
+
+(`source`/`target` instead of `from`/`to`: `from` is a Python keyword and would need aliasing in every model.)
+
+**Flow** (an animated token along a path of entities):
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | id | Unique in scene. |
+| `path` | `list[entity id]`, ≥ 2 | Each consecutive pair must be connected by a link in this scene, in either direction (rule L9). |
+| `kind` | `request \| response \| error \| event` | `error` = the token fails at the last entity; `event` = fire-and-forget (traces, queue messages). |
+| `label` | str \| None, ≤ 32 | Short caption, e.g. `retry + validation error`. |
+| `payload` | str \| None, ≤ 120 | Truncated preview of what travels, e.g. `{"origin": "LIS", …}`. |
+| `order` | int ≥ 0 | Sequencing: groups with equal `order` play concurrently; groups play in ascending order. Gaps allowed. |
+| `duration_ms` | float \| None | Optional measured duration of this hop group; site may scale animation speed (clamped) so slow hops look slow. |
+
+**Group** (visual boundary, e.g. "Hybrid retrieval", "LangGraph graph", "Worker: researcher"): `{ id, label ≤ 32, members: list[entity id] (≥ 1) }`. Members must exist; an entity belongs to at most one group (rule L11). The site draws a box around the members' bounding cells.
+
+### 2.5 Provenance
+
+| Field | Type | Notes |
+|---|---|---|
+| `placeholder` | bool | `true` = numbers are illustrative, not measured. Site shows a banner. Ready lessons must be `false` (rule C2). |
+| `run_date` | date (`YYYY-MM-DD`) | Date of the lab run. Not in the future (rule L19). |
+| `lab_commit` | str, `^[0-9a-f]{7,40}$` | Git commit of `lab/` that produced the run. |
+| `models` | `list[ModelRef]`, ≥ 1 | `{ role: str (e.g. generator, judge, embedder, reranker), name: str }`. Names as configured in LiteLLM, never hard-coded in lesson logic. |
+| `datasets` | `list[DatasetRef]`, ≥ 1 | `{ name, url (https), license, subset: str \| None, sample_size: int \| None }`. Public datasets only. |
+| `notes` | str \| None | e.g. pricing table used for cost. |
+
+### 2.6 Catalog (`lessons/catalog.json`)
+
+```text
+Catalog      { schema_version: Literal[1], tracks: list[Track] (≥ 1) }
+Track        { id, title ≤ 40, summary: str | None, lessons: list[CatalogEntry] (≥ 1) }
+CatalogEntry { id (lesson id), title, status: ready | coming_soon }
+```
+Array order is display order; prev/next navigation flattens tracks in order. `title` is duplicated so `coming_soon` entries need no file; rule C3 keeps it consistent when a file exists. Proposed v1 catalog: `.planning/lesson-contract/example-catalog.json`.
+
+---
+
+## 3. Validation Rules (Layer 1 derivers)
+
+Shape, types, enums, lengths and ranges are enforced by Pydantic field constraints. Everything below is a **pure deriver** in `contract/src/lesson_contract/rules.py` returning `list[Issue]` where `Issue = { code, path, message }` (`path` like `steps[3].scene.flows[1].path[2]`). Derivers never raise and never do I/O.
+
+`Lesson` has a `model_validator(mode="after")` that calls `lesson_issues(lesson)` and raises a `ValueError` listing all issues, so the lab **cannot construct** an invalid lesson.
+
+**Lesson rules** (`lesson_issues(lesson) -> list[Issue]`):
+
+| Code | Rule |
+|---|---|
+| L1 `duplicate_step_id` | Step ids unique. |
+| L2 `duplicate_metric_id` | Metric ids unique. |
+| L3 `goal_unknown_step` | `goals[].step` references an existing step id. |
+| L4 `metric_values_mismatch` | Each step's `metrics` keys equal the declared metric ids exactly (missing or extra both fail). |
+| L5 `chapter_order` | First step is `problem`; last step is `recap`; all `recap` steps are contiguous at the end; at least one `technique`. |
+| L6 `duplicate_scene_id` | Within a scene: entity ids, link ids, flow ids, group ids each unique. |
+| L7 `link_unknown_entity` / `link_self_loop` | Link endpoints exist in the scene and differ. |
+| L8 `duplicate_link_pair` | At most one link per unordered entity pair. |
+| L9 `flow_unknown_entity` / `flow_no_link` | Every path entity exists; each consecutive pair is linked (either direction). |
+| L10 `entity_out_of_bounds` / `entity_cell_collision` | `0 ≤ col < cols`, `0 ≤ row < rows`; no two entities in the same cell in a step. |
+| L11 `group_unknown_member` / `group_overlap` | Members exist; an entity is in at most one group. |
+| L14 `raw_html` | No `<tag` / `</tag` patterns (`<[A-Za-z/!]`) in Markdown fields. `<` followed by space or digit (e.g. `p95 < 2 s`) is allowed. |
+| L15 `missing_in_production` | At least one step has non-empty `in_production`. |
+| L16 `entity_kind_changed` | An entity id reused across steps keeps the same `kind`. |
+| L17 `metric_value_invalid` / `metric_unit_invalid` | Values ≥ 0; `percent` values ≤ 1; `unit` is `null` for `percent`, `duration_ms`, `usd`. |
+| L19 `run_date_in_future` | `provenance.run_date ≤ today` (today injected as a parameter to keep the deriver pure). |
+| L20 `trace_url_scheme` | `trace_url` and dataset `url` start with `https://`. |
+| L21 `code_too_long` | `code.source` ≤ 40 lines. |
+| L22 `measurement_missing` | A step with any non-null metric value has `measurement`. |
+
+(L12, L13, L18 were folded into Pydantic field constraints: badge count, id uniqueness lists, step count.)
+
+**Cross-file rules** (`repository_issues(catalog, lessons_by_id, lesson_errors_by_file, files) -> list[Issue]`, pure; inputs pre-loaded by the orchestrator):
+
+| Code | Rule |
+|---|---|
+| C1 `duplicate_catalog_id` | Track ids unique; lesson ids unique across the whole catalog. |
+| C2 `ready_lesson_invalid` | `status: ready` requires `lessons/<id>.json` to exist, validate, and have `provenance.placeholder == false`. |
+| C3 `catalog_title_mismatch` | If the file exists, catalog `title` equals lesson `title`. |
+| C4 `orphan_lesson_file` | Every `lessons/*.json` except `catalog.json` is listed in the catalog. A `coming_soon` entry may have a file (preview), which must still validate. |
+| X3 `lesson_id_filename_mismatch` | File stem equals `lesson.id`. |
+| X4 `not_canonical` | File bytes equal the canonical serialization (`model_dump_json(indent=2)` + `\n`). Fix with `lesson-contract fmt`. Guarantees every key is present and diffs stay reviewable. |
+
+**Generated-artifact rules** (in `check`):
+
+| Code | Rule |
+|---|---|
+| G1 `schema_stale` | `contract/schema/*.schema.json` equal what the current models generate. |
+| G2 `ts_stale` | `contract/ts/*.ts` equal what `json2ts` generates from the committed schemas (checked via regenerate + `git diff --exit-code`). |
+
+---
+
+## 4. Generation & Check Commands
+
+Tooling: Python ≥ 3.12, `uv`, Pydantic 2.x in `contract/`; Node 22 + `json-schema-to-typescript` (pinned exact version) as a dev dependency in `contract/package.json` so the contract has no dependency on `site/`.
+
+```bash
+# Generate JSON Schema (Python is the source of truth)
+uv run --project contract lesson-contract schema --out contract/schema
+#   writes contract/schema/lesson.schema.json and contract/schema/catalog.schema.json
+
+# Generate TypeScript types from the committed schemas
+npm --prefix contract ci
+npm --prefix contract run gen:ts
+#   "gen:ts": "json2ts -i schema/lesson.schema.json -o ts/lesson.ts --bannerComment \"$BANNER\"
+#             && json2ts -i schema/catalog.schema.json -o ts/catalog.ts --bannerComment \"$BANNER\""
+
+# Validate everything (lessons, catalog, cross-file rules, canonical form, schema freshness)
+uv run --project contract lesson-contract check --lessons lessons --schema contract/schema
+
+# Rewrite lesson/catalog files into canonical form
+uv run --project contract lesson-contract fmt lessons
+```
+
+Root `Makefile` wrappers (single entry points for humans and CI):
+
+```make
+contract-gen:   ## regenerate schema + TS
+	uv run --project contract lesson-contract schema --out contract/schema
+	npm --prefix contract run gen:ts
+
+contract-check: ## CI gate; fails on stale generated files or invalid lessons
+	uv run --project contract pytest -q
+	uv run --project contract lesson-contract check --lessons lessons --schema contract/schema
+	$(MAKE) contract-gen
+	git diff --exit-code -- contract/schema contract/ts
+```
+
+CI: `.github/workflows/contract.yml` runs `make contract-check` on every push and PR touching `contract/**`, `lessons/**`, `Makefile`, or the workflow file. Exit code non-zero on any issue; output is one line per issue: `<file>: <code> at <path>: <message>`.
+
+Schema generation details:
+- `Lesson.model_json_schema(mode="serialization")` with a custom `GenerateJsonSchema` subclass that drops per-property `title` keys (otherwise `json2ts` emits a named alias per property, e.g. `export type Label = string`). Model-level titles stay, so TS gets `Lesson`, `Step`, `Entity`, …
+- Output is `json.dumps(schema, indent=2, sort_keys=True) + "\n"` for byte-stable diffs. Each schema gets `$id` (`https://github.com/fsrosa/applied-ai-step-by-step/contract/schema/lesson.schema.json`) and `$schema` (draft 2020-12).
+
+Site consumption (site-side, documented here for alignment): `import type { Lesson } from "@contract/lesson"` via a tsconfig path alias to `../contract/ts/*`; lesson JSON is read at build time from `../lessons/`. The site trusts `check`; it does not re-validate at runtime.
+
+---
+
+## 5. Replay Semantics (normative for `site/`)
+
+1. **Snapshot diff.** On moving from step A to step B, compare scene entities by id: in A only → *exit*; in both with any changed field → *update* (position change → *move*); in B only → *enter*. Links diff the same way by id. Phases run in order: exits → updates/moves → enters → link changes → flows start. Deep-linking or jumping to step N renders N's snapshot directly (no intermediate animation).
+2. **Flows.** Group flows by `order`, ascending. Flows in a group start together; the next group starts when the slowest flow of the current group finishes. After the last group, pause briefly and loop the whole sequence while the step is visible. `request`/`response`/`event` tokens end with a success marker; `error` tokens end with a failure marker on the last path entity. Speed is a site constant unless `duration_ms` is present.
+3. **Metrics.** One chip per declared metric, in declared order. Values tween from the previous step's value. `delta = value(B) − value(A)` where A is the step immediately before B in reading order (also on deep links). No delta if either value is `null` or B is the first step. Classification: `improved` if (`better=up` and delta > 0) or (`better=down` and delta < 0); `regressed` if the opposite; `unchanged` if delta == 0. Colour comes only from this classification (no absolute thresholds in v1).
+4. **Formatting.** `percent`: `value × 100` with `precision` and `%`. `duration_ms`: `< 1000` → `N ms`, else seconds with one decimal. `usd`: `$` + `precision` decimals. `integer`/`decimal`: thousands separators + optional `unit`. `null`: `—`.
+5. **Optional blocks.** Hide `callout`, `code`, `trace_url`, `measurement`, `in_production` when `null`/empty. Show a visible "illustrative numbers" banner when `provenance.placeholder` is `true`.
+6. **Catalog.** `ready` → linked lesson. `coming_soon` → visible, non-navigable "coming soon" entry (preview builds may link to it if a file exists).
+
+---
+
+## 6. Layered Architecture Plan (Inside-Out)
+
+- **Layer 1: Derivers (pure)**
+  - `contract/src/lesson_contract/models.py`: Pydantic models and enums (§2). Field constraints only; one `model_validator` on `Lesson` and `Catalog` delegating to derivers.
+  - `contract/src/lesson_contract/rules.py`: `lesson_issues(lesson, today) -> list[Issue]`, `catalog_issues(catalog) -> list[Issue]`, `repository_issues(...) -> list[Issue]`, `canonical_json(model) -> str`, `is_canonical(text, model) -> bool`.
+  - `contract/src/lesson_contract/issues.py`: `Issue` dataclass and code constants.
+  - `contract/src/lesson_contract/schema_gen.py`: `build_schemas() -> dict[str, str]` (filename → serialized schema text). Pure: models in, strings out.
+- **Layer 2: Orchestration**
+  - `contract/src/lesson_contract/check.py`: `run_check(lessons_dir, schema_dir, today) -> list[Issue]`. Loads files via adapter, parses each (collecting parse errors per file instead of stopping), calls derivers, compares `build_schemas()` to committed files (G1).
+  - `contract/src/lesson_contract/fmt.py`: `run_fmt(lessons_dir) -> list[Path]` rewrites non-canonical valid files.
+- **Layer 3: Adapters**
+  - `contract/src/lesson_contract/fs.py`: read lesson/catalog files, list `lessons/*.json`, write schema files. No rules here.
+- **Layer 4: Entrypoints**
+  - `contract/src/lesson_contract/cli.py`: `lesson-contract schema | check | fmt` (argparse; `[project.scripts]` entry point). Exit code 1 on issues.
+  - `Makefile` targets `contract-gen`, `contract-check`.
+  - `.github/workflows/contract.yml`.
+  - `contract/package.json` scripts `gen:ts`.
+- **Public Python API for `lab/`:** `from lesson_contract import Lesson, Step, Scene, Entity, Link, Flow, MetricDef, Provenance, Catalog, canonical_json`. The lab builds models (with its own authoring helpers, like the reference's constructors) and writes `canonical_json(lesson)`.
+
+## 7. Files Impacted
+
+- **Files to Modify:**
+  - `.gitignore`: add `contract/node_modules/`, `.venv/`, `__pycache__/` if missing.
+  - `README.md`: one paragraph on the contract and `make contract-check`.
+- **Files to Create:**
+  - `contract/pyproject.toml` (package `lesson-contract`, deps `pydantic>=2.9,<3`; dev deps `pytest`, `ruff`, `mypy`; script `lesson-contract`).
+  - `contract/src/lesson_contract/{__init__,models,issues,rules,schema_gen,check,fmt,fs,cli}.py`.
+  - `contract/schema/lesson.schema.json`, `contract/schema/catalog.schema.json` (generated).
+  - `contract/package.json`, `contract/package-lock.json`, `contract/ts/lesson.ts`, `contract/ts/catalog.ts` (generated).
+  - `contract/fixtures/structured-outputs-tool-calling.example.json` (from `.planning/lesson-contract/example-lesson.json`, kept valid by tests).
+  - `contract/tests/test_lesson_rules.py`, `test_catalog_rules.py`, `test_repository_rules.py`, `test_schema_gen.py`, `test_check.py`, `conftest.py` (fixture builders).
+  - `lessons/catalog.json` (v1 catalog, all `coming_soon` until the lab produces real data).
+  - `Makefile`, `.github/workflows/contract.yml`.
+  - `docs/architecture/contract/lesson-contract.md` (promoted from `architecture.md` + §5 replay semantics).
+
+## 8. Expressiveness Check (v1 lessons)
+
+| Lesson | Kinds used | Patterns |
+|---|---|---|
+| 1 Structured outputs & tool calling | client, service, llm, validator, document, tool, retriever | retry loop (error → request), tool loop by `order` |
+| 2 RAG naive → hybrid → rerank | client, service, embedder, search_index, vector_db, retriever, reranker, llm | fan-out via equal `order`; group "Hybrid retrieval"; entities enter per step |
+| 3 Chunking & OCR ingestion | document, ocr, processor, embedder, vector_db, queue | batch flows (`event`), status `error` on OCR failure |
+| 4 Evals | dataset, llm, evaluator, generic (CI) | judge as `evaluator`; regression shown via badges + metric deltas |
+| 5 Observability | service, llm, observability, database | `dashed` links + `event` flows for traces |
+| 6 LangGraph agent | agent, llm, tool, checkpointer, human | conditional edges `dashed`; loop by repeated orders; human `active` + badge "awaiting approval" |
+| 7 Multi-agent + MCP | agent (supervisor + workers), mcp_server, tool | one group per worker; supervisor fan-out |
+| 8 Gateway | client, gateway, cache, guardrail, llm ×2 | primary link `broken` + `error` flow, then fallback `request`; cache hit short-circuits |
+| 9 Capstone | all of the above | groups for ingestion vs query path |
+
+## 9. Testing & Verification Strategy
+
+- **Unit tests (Layer 1):** one test module per rule family, written in business language (e.g. `test_a_flow_cannot_travel_between_unlinked_components`, `test_a_ready_lesson_cannot_ship_placeholder_numbers`). Each rule: happy path + each failure code + boundary (e.g. `percent` exactly 1.0 valid, 1.0001 invalid; `p95 < 2 s` not flagged as HTML). Builders in `conftest.py` produce a minimal valid lesson to mutate.
+- **Schema/TS:** `test_schema_gen.py` asserts determinism (two runs byte-equal), no per-property `title`, and that the example fixture validates against the generated JSON Schema using `jsonschema` (dev dep), proving schema and models agree.
+- **Orchestration:** `test_check.py` against a temp `lessons/` tree: valid tree → no issues; orphan file, stale schema, non-canonical file, bad JSON each produce exactly the expected issue code.
+- **Realistic seed data:** `contract/fixtures/structured-outputs-tool-calling.example.json` (8 steps, 6 metrics, retry and tool loops) and `lessons/catalog.json` (9 entries, 4 tracks).
+- **CI:** `make contract-check` green on the commit that introduces the contract.
+
+## 10. Decisions Taken (revisit candidates)
+
+1. Full scene snapshot per step; site diffs by id (reference model).
+2. Arrays with `id` instead of id-keyed dicts (duplicate detection).
+3. Grid cells, straight links, no waypoints, one entity per cell.
+4. `status` excludes new/removed (derived from diff).
+5. `source`/`target` instead of `from`/`to`.
+6. `snake_case` JSON keys throughout, no aliasing.
+7. Delta-only colouring; no absolute good/bad thresholds in v1.
+8. `better: up | down` only; no neutral direction.
+9. `percent` stored as fraction; cost recommended per 1,000 requests.
+10. `in_production` is per step (list of paragraphs), at least one per lesson.
+11. `trace_url` and `measurement` are per step (each step is a lab variant).
+12. Restricted inline Markdown instead of HTML.
+13. Canonical serialization enforced (`fmt` fixes it).
+14. Ready lessons must not be placeholders; the example lives in `contract/fixtures/`, not `lessons/`.
+15. `schema_version` is an integer major (`1`).
+16. `json-schema-to-typescript` pinned in `contract/package.json` (contract stays independent of `site/`).

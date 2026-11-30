@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "tracks": [
+    {
+      "id": "foundations",
+      "title": "Foundations",
+      "summary": "Getting reliable, measurable output out of a model.",
+      "lessons": [
+        { "id": "structured-outputs-tool-calling", "title": "Structured outputs & tool calling", "status": "coming_soon" },
+        { "id": "evals-llm-judge-ci", "title": "Evals: from dataset to regression in CI", "status": "coming_soon" },
+        { "id": "observability-langfuse", "title": "Observability with Langfuse", "status": "coming_soon" }
+      ]
+    },
+    {
+      "id": "retrieval",
+      "title": "Retrieval",
+      "summary": "Getting the right context in front of the model.",
+      "lessons": [
+        { "id": "chunking-ocr-ingestion", "title": "Chunking and document ingestion with OCR", "status": "coming_soon" },
+        { "id": "rag-hybrid-rerank", "title": "RAG: naive to hybrid to rerank", "status": "coming_soon" }
+      ]
+    },
+    {
+      "id": "agents",
+      "title": "Agents",
+      "summary": "Models that plan, call tools and hand off work.",
+      "lessons": [
+        { "id": "langgraph-agent-hitl", "title": "LangGraph agent with human-in-the-loop", "status": "coming_soon" },
+        { "id": "multi-agent-supervisor-mcp", "title": "Multi-agent with supervisor and MCP", "status": "coming_soon" }
+      ]
+    },
+    {
+      "id": "production",
+      "title": "Production",
+      "summary": "Running it all reliably and cheaply.",
+      "lessons": [
+        { "id": "production-gateway", "title": "Gateway: fallback, cache and guardrails", "status": "coming_soon" },
+        { "id": "capstone-document-qa", "title": "Capstone: document Q&A, end to end", "status": "coming_soon" }
+      ]
+    }
+  ]
+}
