@@ -6,9 +6,11 @@ import asyncio
 import datetime as dt
 import math
 import random
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal
 
 from lab.domain.budget import Abort, budget_decision
 from lab.domain.config import ConfigError, ModelsConfig
@@ -17,6 +19,7 @@ from lab.domain.hashing import request_hash
 from lab.domain.types import (
     JSON,
     JUDGE_ROLE,
+    OVERHEAD_ROLES,
     BudgetLimits,
     CallKind,
     CallRecord,
@@ -34,6 +37,7 @@ from lab.domain.types import (
 )
 from lab.orchestration.retry import Attempted, RetryPolicy, TransportExhaustedError, with_retries
 from lab.ports import (
+    CALL_SCOPE,
     ChatGateway,
     Clock,
     DatasetFetcher,
@@ -42,11 +46,17 @@ from lab.ports import (
     RerankBackend,
     SpanHandle,
     SpendLedger,
-    VectorStore,
+    VectorStoreFactory,
 )
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
+
+
+TOOL_STAGE = "tool"
+
+# The innermost open `ctx.stage` span of this task; lab-emitted generations attach to it.
+_STAGE_SPAN: ContextVar[SpanHandle | None] = ContextVar("lab_stage_span", default=None)
 
 
 class BudgetExceededError(Exception):
@@ -188,9 +198,22 @@ class SampleRecorder:
     costs: list[float] = field(default_factory=list)
     tool_calls: int = 0
     excluded_ms: float = 0.0
+    stages: dict[str, list[float]] = field(default_factory=dict)
+    unmeasured: Literal["no", "inside", "after"] = "no"
     # Set by the meters even if lesson code swallows the exception.
     refused: bool = False
     transport_failed: str | None = None
+
+    def mark(self, now_ms: float) -> tuple[float, float]:
+        return now_ms, self.excluded_ms
+
+    def elapsed(self, mark: tuple[float, float], now_ms: float) -> float:
+        """Time since `mark`, minus the time excluded meanwhile (rate-limit waits, retries)."""
+        started, excluded = mark
+        return max(0.0, now_ms - started - (self.excluded_ms - excluded))
+
+    def add_stage(self, name: str, ms: float) -> None:
+        self.stages.setdefault(name, []).append(round(ms, 3))
 
 
 @dataclass(frozen=True)
@@ -249,6 +272,18 @@ class _Meter:
         if self._recorder is not None:
             self._recorder.excluded_ms += ms
 
+    def _allow(self, role: str) -> None:
+        """Inside and after `ctx.unmeasured()` only overhead roles (the judge) may call, so the
+        block cannot hide pipeline time."""
+        r = self._recorder
+        if r is None or r.unmeasured == "no" or role in OVERHEAD_ROLES:
+            return
+        where = "inside" if r.unmeasured == "inside" else "after"
+        raise ConfigError(
+            f"a '{role}' call {where} ctx.unmeasured(): only {', '.join(sorted(OVERHEAD_ROLES))}"
+            " may call there, and the block must be the variant's last step"
+        )
+
     def _expected(self, alias: str) -> str | None:
         cfg = self._m.models.aliases.get(alias)
         return cfg.expected_upstream if cfg else None
@@ -292,6 +327,7 @@ class MeteredGateway(_Meter):
         self._inner = inner
 
     async def complete(self, req: ChatRequest) -> ChatResult:
+        self._allow(req.role)
         return await self._guarded(lambda: self._complete(req))
 
     async def _complete(self, req: ChatRequest) -> ChatResult:
@@ -318,7 +354,7 @@ class MeteredGateway(_Meter):
         )
         usd = self._m.budget.price(result.upstream_model, result.usage, self._expected(req.alias))
         self._record(record, usd)
-        span = self._m.span
+        span = _STAGE_SPAN.get() or self._m.span
         if self._m.generations_from_lab and span is not None:
             span.generation(
                 name=f"{req.role}:{req.alias}",
@@ -352,6 +388,7 @@ class MeteredEmbedder(_Meter):
         self._roles = roles
 
     async def embed(self, texts: Sequence[str], *, role: str = "embedder") -> EmbedResult:
+        self._allow(role)
         return await self._guarded(lambda: self._embed(texts, role))
 
     async def _embed(self, texts: Sequence[str], role: str) -> EmbedResult:
@@ -394,6 +431,7 @@ class MeteredReranker(_Meter):
     async def rerank(
         self, query: str, docs: Sequence[str], top_n: int, *, role: str = "reranker"
     ) -> RerankResult:
+        self._allow(role)
         return await self._guarded(lambda: self._rerank(query, docs, top_n, role))
 
     async def _rerank(self, query: str, docs: Sequence[str], top_n: int, role: str) -> RerankResult:
@@ -421,13 +459,32 @@ class MeteredReranker(_Meter):
 
 
 class ToolMeter:
-    """Counts tool executions for `tool_calls_per_task`."""
+    """Counts tool executions for `tool_calls_per_task` and times each as a stage (`tool`
+    unless the tool says otherwise)."""
 
-    def __init__(self, recorder: SampleRecorder) -> None:
+    def __init__(self, recorder: SampleRecorder, clock: Clock) -> None:
         self._recorder = recorder
+        self._clock = clock
 
     def record(self, name: str, n: int = 1) -> None:
         self._recorder.tool_calls += n
+
+    def start(self, name: str) -> tuple[float, float]:
+        """Counts one execution of `name`; pass the result to `finish` when it returns."""
+        self.record(name)
+        return self._recorder.mark(self._clock.monotonic_ms())
+
+    def finish(self, mark: tuple[float, float], stage: str = TOOL_STAGE) -> None:
+        self._recorder.add_stage(stage, self._recorder.elapsed(mark, self._clock.monotonic_ms()))
+
+    @asynccontextmanager
+    async def timed(self, name: str, *, stage: str = TOOL_STAGE) -> AsyncIterator[None]:
+        """For tools the lesson calls itself: `async with ctx.tools.timed("search"): ...`."""
+        mark = self.start(name)
+        try:
+            yield
+        finally:
+            self.finish(mark, stage)
 
     def langchain_callback(self) -> Any:
         from lab.adapters.langchain_model import ToolMeteringCallback
@@ -472,6 +529,8 @@ class RunContext:
         models: ModelsConfig,
         defaults: RequestDefaults,
         today: dt.date,
+        recorder: SampleRecorder,
+        clock: Clock,
     ) -> None:
         self.llm = llm
         self._embedder = embedder
@@ -483,6 +542,46 @@ class RunContext:
         self._roles = roles
         self._models = models
         self._defaults = defaults
+        self._recorder = recorder
+        self._clock = clock
+
+    @asynccontextmanager
+    async def stage(
+        self, name: str, metadata: Mapping[str, JSON] | None = None
+    ) -> AsyncIterator[SpanHandle]:
+        """Times a pipeline stage into the record's `stages[name]` (rate-limit waits excluded)
+        and opens a child span; gateway calls inside carry its `traceparent`."""
+        parent = _STAGE_SPAN.get() or self.span
+        scope = CALL_SCOPE.get()
+        mark = self._recorder.mark(self._clock.monotonic_ms())
+        with parent.span(name, metadata) as child:
+            span_token = _STAGE_SPAN.set(child)
+            scope_token = (
+                CALL_SCOPE.set(replace(scope, traceparent=child.traceparent() or scope.traceparent))
+                if scope is not None
+                else None
+            )
+            try:
+                yield child
+            finally:
+                if scope_token is not None:
+                    CALL_SCOPE.reset(scope_token)
+                _STAGE_SPAN.reset(span_token)
+                self._recorder.add_stage(
+                    name, self._recorder.elapsed(mark, self._clock.monotonic_ms())
+                )
+
+    @asynccontextmanager
+    async def unmeasured(self) -> AsyncIterator[None]:
+        """Evaluation inside a variant (a Ragas judge): the time inside is excluded from
+        `wall_ms`. Only overhead roles may call inside, and nothing measured may follow."""
+        mark = self._recorder.mark(self._clock.monotonic_ms())
+        self._recorder.unmeasured = "inside"
+        try:
+            yield
+        finally:
+            self._recorder.excluded_ms += self._recorder.elapsed(mark, self._clock.monotonic_ms())
+            self._recorder.unmeasured = "after"
 
     @property
     def embedder(self) -> MeteredEmbedder:
@@ -559,7 +658,7 @@ class PrepareContext:
 
     llm: MeteredGateway
     embedder: MeteredEmbedder | None
-    vector_store: Callable[[str, int], VectorStore]
+    vector_store: VectorStoreFactory  # (name, dim, *, exact=False); in-memory stores are exact
     keyword_index: Callable[[], KeywordIndex]
     artifacts: ArtifactCache
     roles: Mapping[str, str]

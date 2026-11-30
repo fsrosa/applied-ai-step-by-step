@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -18,6 +19,7 @@ from lesson_contract import Lesson
 from pydantic import BaseModel
 
 from lab.domain.aggregate import AggregationContext, MetricSpec
+from lab.domain.config import ConfigError
 from lab.domain.types import (
     JSON,
     ChatRequest,
@@ -111,6 +113,16 @@ class CallEstimate:
     prompt_tokens: int
     completion_tokens: int
     role: str = "generator"
+    # Of `prompt_tokens`, those expected from the provider's prefix cache (priced at the cached
+    # rate). Claim no more than the share a probe run measured; `lab estimate` warns otherwise.
+    cached_prompt_tokens: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.cached_prompt_tokens <= self.prompt_tokens:
+            raise ValueError(
+                f"cached_prompt_tokens ({self.cached_prompt_tokens}) must be within"
+                f" [0, prompt_tokens={self.prompt_tokens}]"
+            )
 
 
 class Variant[S: Sample, O: BaseModel, R](Protocol):
@@ -166,6 +178,16 @@ def source_digest(variant: Variant[Any, Any, Any]) -> str:
 
 
 @dataclass(frozen=True)
+class Slice:
+    """A variant's records restricted to some strata, exported as a result of its own (id =
+    `step.measurement.variant`). Derived at export from the parent's run: no extra calls."""
+
+    id: str
+    parent: str  # a variant id
+    strata: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Claim:
     """A qualitative statement the narrative makes; export fails if it does not hold."""
 
@@ -188,12 +210,35 @@ class LessonModule[S: Sample, O: BaseModel, R]:
     claims: Sequence[Claim] = ()
     prepare: Callable[[PrepareContext, Sequence[S]], Awaitable[R]] | None = None
     prepare_version: str = "1"  # artifacts cache key component
+    # Calls `prepare` makes (corpus embeddings), shown as estimate line `prepare`. No samples:
+    # prepared artifacts never depend on the selection.
+    prepare_estimate: Callable[[], Sequence[CallEstimate]] | None = None
+    # Run-long resources (a checkpointer pool, MCP sessions): entered after `prepare` with its
+    # result, the yielded value is the variants' `resources`; exited however the run ends.
+    # Its time is outside every sample's `wall_ms`.
+    lifespan: Callable[[PrepareContext, R], AbstractAsyncContextManager[R]] | None = None
     notes: Sequence[str] = ()  # extra provenance notes (method caveats)
     # Frozen "today" for prompts and validators that depend on the date (part of the config
     # hash). None: variants see the run's start date, so they must not depend on it.
     reference_date: dt.date | None = None
     # Offline previews (`lab run --fake`): plausible replies for the lesson's prompts.
     fake_responder: Callable[[ChatRequest], FakeReply | str] | None = None
+    slices: Sequence[Slice] = ()
+
+    def __post_init__(self) -> None:
+        variant_ids = {v.id for v in self.variants}
+        slice_ids = [s.id for s in self.slices]
+        for s in self.slices:
+            if s.id in variant_ids:
+                raise ConfigError(f"lesson {self.id}: slice '{s.id}' collides with a variant id")
+            if s.parent in slice_ids:
+                raise ConfigError(f"lesson {self.id}: slice '{s.id}' slices a slice ({s.parent})")
+            if s.parent not in variant_ids:
+                raise ConfigError(f"lesson {self.id}: slice '{s.id}' has no variant '{s.parent}'")
+            if not s.strata:
+                raise ConfigError(f"lesson {self.id}: slice '{s.id}' names no strata")
+        if len(set(slice_ids)) != len(slice_ids):
+            raise ConfigError(f"lesson {self.id}: duplicate slice ids")
 
     def variant(self, variant_id: str) -> Variant[S, O, R]:
         for v in self.variants:

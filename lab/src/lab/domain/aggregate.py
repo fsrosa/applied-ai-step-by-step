@@ -84,6 +84,26 @@ def latency_p(q: float) -> Aggregator:
     return LatencyPercentile(q)
 
 
+def stage_latency_p(stage: str, q: float, *, pooled: bool = False) -> Aggregator:
+    """Percentile of a stage's duration. Per sample, the stage's occurrences are summed first;
+    `pooled=True` takes the percentile over every occurrence instead (per-call tool latency).
+    None when no sample ran the stage."""
+
+    def agg(records: Sequence[SampleRecord], _: AggregationContext) -> float | None:
+        values: list[float] = []
+        for r in ok_records(records):
+            spans = r.stages.get(stage)
+            if not spans:
+                continue
+            if pooled:
+                values.extend(spans)
+            else:
+                values.append(math.fsum(spans))
+        return stats.percentile(values, q) if values else None
+
+    return agg
+
+
 def ttft_p(
     q: float, which: Literal["first", "final"] = "final", roles: Collection[str] = ("generator",)
 ) -> Aggregator:

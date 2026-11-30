@@ -28,6 +28,7 @@ class PlannedCalls:
     samples: int
     prompt_tokens_per_sample: float
     completion_tokens_per_sample: float
+    cached_prompt_tokens_per_sample: float = 0.0  # part of prompt_tokens_per_sample
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,10 @@ def estimate_run(
         for item in items:
             p = math.ceil(item.prompt_tokens_per_sample * item.samples * safety_factor)
             c = math.ceil(item.completion_tokens_per_sample * item.samples * safety_factor)
-            usage = Usage(prompt_tokens=p, completion_tokens=c)
+            cached = min(
+                p, math.ceil(item.cached_prompt_tokens_per_sample * item.samples * safety_factor)
+            )
+            usage = Usage(prompt_tokens=p, completion_tokens=c, cached_prompt_tokens=cached)
             price = price_of(pricing, item.model)
             usd += call_cost(usage, price)
             list_usd += call_cost(usage, price.listed())

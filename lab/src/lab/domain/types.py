@@ -161,6 +161,8 @@ class SampleRecord(Record):
     excluded_ms: float = 0.0
     error: str | None = None
     trace_id: str | None = None
+    # `ctx.stage` and tool durations in ms, one entry per occurrence, rate-limit waits excluded.
+    stages: dict[str, list[float]] = Field(default_factory=dict)
 
 
 class RunConfig(Record):

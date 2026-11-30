@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackHandler, AsyncCallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -25,6 +26,7 @@ from pydantic import BaseModel, ConfigDict
 
 from lab.domain.types import JSON, Message, ToolCall, ToolSpec
 from lab.domain.types import ChatResult as GatewayResult
+from lab.orchestration.context import TOOL_STAGE
 
 if TYPE_CHECKING:
     from lab.orchestration.context import RunContext, ToolMeter
@@ -206,12 +208,32 @@ class GatewayChatModel(BaseChatModel):
 
 
 class ToolMeteringCallback(AsyncCallbackHandler):
-    """Counts LangChain/LangGraph tool executions into the sample's `tool_calls`."""
+    """Counts LangChain/LangGraph tool executions into the sample's `tool_calls` and times each
+    as stage `metadata["lab_stage"]` (default `tool`). Nested runs are their own occurrences."""
 
     def __init__(self, meter: ToolMeter) -> None:
         self._meter = meter
+        self._open: dict[UUID, tuple[str, tuple[float, float]]] = {}
 
     async def on_tool_start(
-        self, serialized: dict[str, Any], input_str: str, **kwargs: Any
+        self,
+        serialized: dict[str, Any],
+        input_str: str,
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> None:
-        self._meter.record(str((serialized or {}).get("name", "tool")))
+        stage = str((metadata or {}).get("lab_stage", TOOL_STAGE))
+        self._open[run_id] = (stage, self._meter.start(str((serialized or {}).get("name", "tool"))))
+
+    async def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        self._close(run_id)
+
+    async def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
+        self._close(run_id)
+
+    def _close(self, run_id: UUID) -> None:
+        opened = self._open.pop(run_id, None)
+        if opened is not None:
+            self._meter.finish(opened[1], opened[0])

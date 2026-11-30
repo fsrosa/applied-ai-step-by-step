@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import random
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -49,7 +50,12 @@ from lab.orchestration.context import (
     merge_extras,
 )
 from lab.orchestration.deps import ConfigError, Deps, VariantPlan, plan_variants
-from lab.orchestration.estimate import chat_aliases, estimate_plans, projected_duration_s
+from lab.orchestration.estimate import (
+    cache_share_warnings,
+    chat_aliases,
+    estimate_plans,
+    projected_duration_s,
+)
 from lab.orchestration.retry import RetryPolicy, TransportExhaustedError
 from lab.ports import (
     CALL_SCOPE,
@@ -179,9 +185,9 @@ async def run_lesson(
 
     limits = deps.lab.limits(opts.max_usd)
     ledger_total = sum(e.usd for e in deps.ledger.entries())
-    estimate = estimate_plans(
-        plans, {w.plan.variant.id: list(w.samples.values()) for w in works}, deps
-    )
+    remaining = {w.plan.variant.id: list(w.samples.values()) for w in works}
+    prepare_calls = lesson.prepare_estimate() if lesson.prepare_estimate else ()
+    estimate = estimate_plans(plans, remaining, deps, prepare=prepare_calls)
     summary = RunSummary(
         lesson_id=lesson.id,
         status="dry_run",
@@ -190,6 +196,7 @@ async def run_lesson(
         ledger_total_usd=ledger_total,
         total_cap_usd=limits.total_max_usd,
         run_cap_usd=limits.max_usd,
+        warnings=cache_share_warnings(lesson.id, plans, remaining, deps),
     )
     decision = budget_decision(
         estimate.total_usd, 0.0, ledger_total, limits, tokens=estimate.total_tokens
@@ -197,9 +204,7 @@ async def run_lesson(
     models = set(upstreams.values())
     now = deps.clock.now()
     window = active_window(now, deps.pricing.surcharge_windows, models)
-    duration = projected_duration_s(
-        plans, {w.plan.variant.id: list(w.samples.values()) for w in works}, opts.concurrency, deps
-    )
+    duration = projected_duration_s(plans, remaining, opts.concurrency, deps)
     ahead = first_overlap(
         now, now + dt.timedelta(seconds=duration), deps.pricing.surcharge_windows, models
     )
@@ -282,10 +287,12 @@ async def run_lesson(
 
         try:
             await _warmup(lesson.id, roles, metering, deps)
-            resources = await _prepare(lesson, selected, roles, metering, deps)
-            outcome = await _execute(
-                lesson, works, selected_ids, roles, metering, deps, opts, resources
-            )
+            pctx = prepare_context(lesson, roles, metering, deps)
+            prepared = await _prepare(lesson, selected, pctx)
+            async with _lifespan(lesson, pctx, prepared) as resources:
+                outcome = await _execute(
+                    lesson, works, selected_ids, roles, metering, deps, opts, resources
+                )
         except ProviderQuotaExhausted as exc:
             outcome = _Outcome("aborted", str(exc))
         deps.tracer.flush()
@@ -383,18 +390,28 @@ async def _warmup(lesson_id: str, roles: dict[str, str], metering: Metering, dep
 
 
 async def _prepare(
-    lesson: LessonModule[Any, Any, Any],
-    selected: Sequence[Any],
-    roles: dict[str, str],
-    metering: Metering,
-    deps: Deps,
+    lesson: LessonModule[Any, Any, Any], selected: Sequence[Any], pctx: PrepareContext
 ) -> Any:
     if lesson.prepare is None:
         return None
-    pctx = prepare_context(lesson, roles, metering, deps)
     token = GATEWAY_SESSION.set(prepare_session(lesson.id, lesson.prepare_version))
     try:
         return await lesson.prepare(pctx, selected)
+    finally:
+        GATEWAY_SESSION.reset(token)
+
+
+@asynccontextmanager
+async def _lifespan(
+    lesson: LessonModule[Any, Any, Any], pctx: PrepareContext, prepared: Any
+) -> AsyncIterator[Any]:
+    if lesson.lifespan is None:
+        yield prepared
+        return
+    token = GATEWAY_SESSION.set(prepare_session(lesson.id, lesson.prepare_version))
+    try:
+        async with lesson.lifespan(pctx, prepared) as resources:
+            yield resources
     finally:
         GATEWAY_SESSION.reset(token)
 
@@ -564,7 +581,7 @@ async def _run_item(
             reranker=MeteredReranker(deps.reranker, m, recorder, roles)
             if deps.reranker is not None and "reranker" in roles
             else None,
-            tools=ToolMeter(recorder),
+            tools=ToolMeter(recorder, deps.clock),
             span=span,
             roles=roles,
             models=deps.models,
@@ -574,6 +591,8 @@ async def _run_item(
                 max_tokens=plan.config.max_tokens,
             ),
             today=plan.config.today or deps.clock.now().date(),
+            recorder=recorder,
+            clock=deps.clock,
         )
         status: Any = "ok"
         output: Any = None
@@ -618,6 +637,7 @@ async def _run_item(
             excluded_ms=round(recorder.excluded_ms, 3),
             error=error,
             trace_id=span.trace_id,
+            stages=recorder.stages,
         )
     _ledger(metering.budget, recorder, plan)
     return record

@@ -87,28 +87,15 @@ def load_results(
     if blocking(found):
         return None, found
 
-    ctx = AggregationContext(pricing=deps.pricing)
-    variants: dict[str, VariantResult] = {}
-    for variant_id, (_, manifest, records) in loaded.items():
-        rep = representative_sample(records)
-        sample_size = sum(1 for r in records if r.status == "ok")
-        variants[variant_id] = VariantResult(
-            variant_id=variant_id,
-            sample_size=sample_size,
-            metrics=aggregate_variant(records, lesson.metrics, ctx),
-            diagnostics=variant_diagnostics(
-                records,
-                lesson.metrics,
-                ctx,
-                lesson.sample_seed,
-                reasoning_off=deps.models.reasoning_off(),
-            ),
-            trace_url=trace_url(
-                deps.langfuse_public_url, deps.langfuse_project_id, rep.trace_id if rep else None
-            ),
-            manifest=manifest,
-            records=records,
-        )
+    variants = {
+        variant_id: _result(lesson, deps, variant_id, manifest, records)
+        for variant_id, (_, manifest, records) in loaded.items()
+    }
+    measured = dict(variants)
+    for s in lesson.slices:
+        parent = variants[s.parent]
+        records = [r for r in parent.records if r.stratum in s.strata]
+        variants[s.id] = _result(lesson, deps, s.id, parent.manifest, records)
     manifests = [m for _, m, _ in loaded.values()]
     info = lesson.dataset.info
     dataset = DatasetRef(
@@ -116,14 +103,14 @@ def load_results(
         url=info.url,
         license=info.license,
         subset=info.subset,
-        sample_size=max(v.sample_size for v in variants.values()),
+        sample_size=max(v.sample_size for v in measured.values()),
         revision=info.revision,
     )
     provenance = build_provenance(
         manifests,
         models_used([r for _, _, rs in loaded.values() for r in rs], manifests, lesson.roles),
         [dataset],
-        _notes(lesson, variants, deps, opts, found),
+        _notes(lesson, measured, deps, opts, found),
     )
     results = LessonResults(
         lesson_id=lesson.id,
@@ -132,6 +119,34 @@ def load_results(
         metrics=[m.definition for m in lesson.metrics],
     )
     return results, found
+
+
+def _result(
+    lesson: LessonModule[Any, Any, Any],
+    deps: Deps,
+    variant_id: str,
+    manifest: RunManifest,
+    records: list[SampleRecord],
+) -> VariantResult:
+    ctx = AggregationContext(pricing=deps.pricing)
+    rep = representative_sample(records)
+    return VariantResult(
+        variant_id=variant_id,
+        sample_size=sum(1 for r in records if r.status == "ok"),
+        metrics=aggregate_variant(records, lesson.metrics, ctx),
+        diagnostics=variant_diagnostics(
+            records,
+            lesson.metrics,
+            ctx,
+            lesson.sample_seed,
+            reasoning_off=deps.models.reasoning_off(),
+        ),
+        trace_url=trace_url(
+            deps.langfuse_public_url, deps.langfuse_project_id, rep.trace_id if rep else None
+        ),
+        manifest=manifest,
+        records=records,
+    )
 
 
 def _notes(
@@ -148,6 +163,11 @@ def _notes(
         f"One pass per sample, n = {n} per step{strata}, seed {lesson.sample_seed}.",
         f"Prices: lab/config/pricing.toml version {deps.pricing.version}.",
         *lesson.notes,
+        *(
+            f"Step variant {s.id} is {s.parent} restricted to {', '.join(sorted(s.strata))}"
+            f" (n = {_slice_n(variants[s.parent].records, s.strata)})."
+            for s in lesson.slices
+        ),
     ]
     peak = sorted(v.variant_id for v in variants.values() if v.manifest.surcharge_window)
     if peak:
@@ -222,3 +242,7 @@ def export_lesson(
         return report
     report.written = name
     return report
+
+
+def _slice_n(records: list[SampleRecord], strata: frozenset[str]) -> int:
+    return sum(1 for r in records if r.status == "ok" and r.stratum in strata)

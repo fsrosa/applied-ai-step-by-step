@@ -83,3 +83,15 @@ def test_metric_defs_are_contract_valid_and_overridable() -> None:
     d = metric_defs.success_rate(label="Correct calls")
     assert (d.id, d.format, d.better, d.label) == ("success_rate", "percent", "up", "Correct calls")
     assert metric_defs.recall_at_k(5).id == "recall_at_5"
+
+
+def test_stage_latency_pooled_vs_per_sample() -> None:
+    records = [
+        sample("a").model_copy(update={"stages": {"tool": [10.0, 30.0]}}),
+        sample("b").model_copy(update={"stages": {"tool": [100.0]}}),
+        sample("c").model_copy(update={"stages": {"retrieval": [5.0]}}),
+        sample("d", status="crash").model_copy(update={"stages": {"tool": [999.0]}}),
+    ]
+    assert agg.stage_latency_p("tool", 50)(records, CTX) == 70.0  # sums 40 and 100
+    assert agg.stage_latency_p("tool", 50, pooled=True)(records, CTX) == 30.0  # 10, 30, 100
+    assert agg.stage_latency_p("rerank", 50)(records, CTX) is None
