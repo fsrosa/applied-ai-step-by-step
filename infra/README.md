@@ -103,7 +103,7 @@ Guardrails live in `infra/litellm/guardrails/` (mounted at `/app/guardrails`, wi
 
 ## Docling (opt-in profile `ocr`)
 
-`make ocr-up` starts `docling-serve-cpu` v1.40.0 (pinned by digest, arm64 and amd64, 2.2 GB) on `DOCLING_URL=http://127.0.0.1:5001`. It is ready in about 6 s, because the models are baked into the image: layout `docling_layout_default` (heron), plus RapidOCR and EasyOCR. It is stateless and not part of `make infra-up`. Then run `make ocr-down`. With 16 GB of Docker memory it runs beside the full stack; on a tighter host (an 8 GB VPS), stop Langfuse first (`infra.mk` has the command).
+`make ocr-up` starts `docling-serve-cpu` v1.40.0 (pinned by digest, arm64 and amd64, 2.2 GB) on `DOCLING_URL=http://127.0.0.1:5001`. It is ready in about 6 s, because the models are baked into the image: layout `docling_layout_default` (heron), plus RapidOCR and EasyOCR. It is stateless and not part of `make infra-up`. Then run `make ocr-down`. With 16 GB of Docker memory it runs beside the full stack; on a tighter host (an 8 GB VPS), stop Langfuse first (`infra.mk` has the command). `DOCLING_SERVE_MAX_SYNC_WAIT=3600` so a full-PDF forced OCR (ViDoRe manuals up to 114 pages) does not 504; `lab convert` for lesson 3 is a 30–90 min one-shot.
 
 Facts checked on the running server (pre-flight P4):
 

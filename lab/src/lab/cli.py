@@ -341,7 +341,10 @@ def convert(lesson_id: LessonArg) -> None:
     s = state.settings()
     cache = state.overrides.cache(s)
     converters: dict[str, Any] = {"pypdf": PypdfTextExtractor()}
-    converters["docling"] = DoclingServeConverter(s.env.docling_url) if s.env.docling_url else None
+    # Match DOCLING_SERVE_MAX_SYNC_WAIT (infra compose); large OCR PDFs need >5 min.
+    converters["docling"] = (
+        DoclingServeConverter(s.env.docling_url, timeout_s=3600.0) if s.env.docling_url else None
+    )
     cached = CachedConverter(
         FsResultStore(cache).conversions_dir(), converters, lesson_id=lesson.id
     )

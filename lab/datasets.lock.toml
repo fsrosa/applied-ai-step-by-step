@@ -30,3 +30,28 @@ license = "MIT"
 
 [datasets."mteb/summeval".files]
 "data/test-00000-of-00001-35901af5f6649399.parquet" = "7ff6f3f4d044223bd6922c5434d27bf28473950346fcfc2a3b7352c19163690e"
+
+[datasets."vidore/vidore_v3_industrial"]
+name = "ViDoRe V3: Industrial reports"
+source = "vidore/vidore_v3_industrial"
+revision = "e26c864724f5dd71a3d7d739272d95637764cee9"
+license = "CC-BY-4.0"
+
+[datasets."vidore/vidore_v3_industrial".files]
+"corpus/test-00000-of-00005.parquet" = "e3919b54eebd5630f4be6b7b6941b7ed01c867880867c5c52bd7a06e6837e948"
+"corpus/test-00001-of-00005.parquet" = "970a313b8a734f1bdb5bbe0226717cd439b34ed55f74f57327512a8fb9fd9bdc"
+"corpus/test-00002-of-00005.parquet" = "d0686b7b33540fa183b7f2ea49a130f091919d34f36ae4c8ce5405901541689c"
+"corpus/test-00003-of-00005.parquet" = "f605c58988c752cc11db62d19703f45bcab206d8c10b828aeec00a4e4723ed28"
+"corpus/test-00004-of-00005.parquet" = "d7637e3a5c6c2240211bcfc862af95f75c909730fb2c162829d8de66f71dbdac"
+"documents_metadata/test-00000-of-00001.parquet" = "8c1722e988fe54448f7c23d09f7a96f6e8b7bc40da825ab6c5c15011a5b2d117"
+"pdfs/AFD-091005-056.pdf" = "496308680f89cd50afceb89279535ac70e4eca388c4377190aa625f930e8a3e2"
+"pdfs/AFD-091005-062.pdf" = "808268dba577ddaf314615931074721324072bf10065ed43017246437263e3fb"
+"pdfs/TO_00-25-172.pdf" = "9ccaceebb01eb660c7cc2198a162c415a40c6fe6a7f57a8fa4861e3d2cf63139"
+"pdfs/TO_00-25-172CL-1.pdf" = "e0a62ae5e76597cad9aa4f76ced71d5e10e5400b2ebab8001fae25cbce8839aa"
+"pdfs/TO_00-25-172CL-3.pdf" = "13d03fd55e9dffa11361933e86d313d19acd45a7096337a81c85bdec3ee5e1b3"
+"pdfs/TO_00-25-172CL-4.pdf" = "ef467680f6395a4c44e0fd660ab0d014b8ce73ea62a9b0c61b8f61ea8997aa83"
+"pdfs/TO_00-25-172CL-5.pdf" = "9e43a548758c39d4690b1dd292c61e285d4eab626e714a716ec408f220ed842e"
+"pdfs/TO_00-25-203.pdf" = "de4697494d6af4f64511e6d661aec9b34921b0a6da4684ce2bc5bc0012a9a8ca"
+"pdfs/TO_34-1-3.pdf" = "0c68d09faf72d7f5a88c8548247c62a8b6e44983c862d5613f1f26b3cdd5c73b"
+"qrels/test-00000-of-00001.parquet" = "ff55eb5407d934dc63d33f98f12ee0976cc7a74509eeed88459aa9b5a66deddd"
+"queries/test-00000-of-00001.parquet" = "145df0eef4d41bbd80cb9678c63dd2c771094342b01220a814a565e17cfe8f27"

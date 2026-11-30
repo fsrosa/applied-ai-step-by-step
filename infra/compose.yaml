@@ -335,6 +335,9 @@ services:
     ports: ["127.0.0.1:5001:5001"]
     environment:
       DOCLING_SERVE_ENABLE_UI: "false"
+      # Full-PDF OCR on ViDoRe industrial manuals (up to 114 pages) exceeds the
+      # image default of 120s; lab convert expects 30–90 min wall time once.
+      DOCLING_SERVE_MAX_SYNC_WAIT: "3600"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/health"]
       interval: 10s
