@@ -1,5 +1,5 @@
 ---
-state: draft
+state: confirmed
 complexity: medium
 ticket: N/A
 branch: main
@@ -9,7 +9,7 @@ branch: main
 
 Title (catalog): **Observability with Langfuse**. Track: Foundations. Level: intermediate. Reading time: 10 min.
 
-Binding inputs: `AGENTS.md`, `.planning/decisions.md` (wins; **Langfuse v4** server), `.planning/lesson-contract/spec.md`, `contract/src/lesson_contract/{models,authoring}.py`, `.planning/lab/spec.md` (§6.6 Langfuse), `.planning/infra/spec.md` (LiteLLM `langfuse_otel` callback, `traceparent` correlation). Storyboard: `narrative.md`.
+Binding inputs: `AGENTS.md`, `.planning/decisions.md` (wins; **Langfuse v4** server), `.planning/lesson-contract/spec.md`, `contract/src/lesson_contract/{models,authoring}.py`, `.planning/lab/spec.md` (§6.6 Langfuse), `.planning/infra/spec.md` (LiteLLM `langfuse_otel` callback, `traceparent` correlation), `.planning/lab-extensions/spec.md` (EXT ids), `.planning/infra-extensions/spec.md` (INF ids). Storyboard: `narrative.md`.
 
 ## 1. Summary & Goals
 
@@ -50,7 +50,7 @@ Scene anchor: the first sampled row with label `card_arrival` (e.g. row 1, *"I s
 
 ## 3. The app under observation
 
-Pipeline per request (both LLM steps use role `classifier` / `drafter` → alias `chat-small` → `deepseek-v4.1-flash`, `temperature=0`, reasoning off per CR-L2):
+Pipeline per request (both LLM steps use role `classifier` / `drafter` → alias `chat-small` → `deepseek-v4.1-flash`, `temperature=0`, reasoning off per gateway deployment (INF-1, checked by EXT-1)):
 
 1. **classify**: system prompt = classifier prompt (lists the 77 intents), user = message, `response_format={"type": "json_object"}`.
    - Version 1 asks for `{"intent": "<name>"}`.
@@ -66,23 +66,23 @@ All variants run the same app code. They differ only in instrumentation and in w
 
 | # | Variant id | Ver | Classifier prompt | Instrumentation |
 |---|---|---|---|---|
-| 1 | `v2_gateway_only` | 1 | v2, from code | **None in the app.** No `traceparent` is sent, so LiteLLM's callback writes each call as its own standalone trace (the incident-day state). |
-| 2 | `v2_traced` | 1 | v2, from code | Langfuse SDK v5 `@observe`: root span `triage`, child spans `classify`, `validate` and `draft`. The gateway receives `traceparent` from the current OTel context, so its generations nest under `classify` and `draft`. Trace id is deterministic per sample (`create_trace_id(seed=f"{config_hash}:{sample_id}")`). Score `intent_correct` is attached to the trace. |
+| 1 | `v2_gateway_only` | 1 | v2, from code | **None in the app.** `tracing=TracingPolicy(mode="off")` (EXT-15): no lab span and no `traceparent`, so LiteLLM's callback writes each call as its own standalone trace (the incident-day state). |
+| 2 | `v2_traced` | 1 | v2, from code | Lab root span per request plus `ctx.stage("classify")`, `ctx.stage("validate")` and `ctx.stage("draft")` (EXT-11), which are SDK v5 `start_as_current_observation` spans. Calls inside a stage carry that stage's `traceparent`, so the gateway's generations nest under `classify` and `draft`. Trace id is deterministic per sample (the runner's `create_trace_id(seed=f"{config_hash}:{sample_id}")`). Score `intent_correct` is attached to the trace. |
 | 3 | (step 3 reuses `v2_traced`) | | | |
-| 4 | `v2_managed` | 1 | v2, **fetched from Langfuse** (`get_prompt("banking77-intent-classifier", version=<v2>)`) | As #2, plus the prompt name and version are attached to the generation (mechanism decided in Q1). Tags `prompt:classifier@2`. |
+| 4 | `v2_managed` | 1 | v2, **fetched from Langfuse** (`get_prompt("banking77-intent-classifier", version=<v2>)`) | As #2, plus `ctx.chat(..., prompt=PromptRef)` (EXT-17) links each generation to the prompt version (mechanism per the Q1 spike). Tags `prompt:classifier@2`. |
 | 5 | `v1_managed` | 1 | v1, fetched from Langfuse (`version=<v1>`) | As #4. This is the rollback. |
-| 6 | `v1_sampled_25` | 1 | v1, fetched | As #5 with **trace sampling 0.25**: SDK `sample_rate=0.25` when one process can hold per-variant clients, otherwise the identical TraceIdRatio rule applied in app code (Q3). The decision is deterministic from the trace id. |
+| 6 | `v1_sampled_25` | 1 | v1, fetched | As #5 with **trace sampling 0.25**: `tracing=TracingPolicy(sample_rate=0.25)` (EXT-15). The lab applies OTel's TraceIdRatio rule, the same rule as the SDK's `sample_rate` shown in the snippet, before the span exists. The decision is deterministic from the trace id. |
 | 7 | (recap reuses `v1_managed`) | | | |
 
 Why versions are pinned instead of labels: in production the app fetches `label="production"` and a rollback moves the label. The lab runs variants interleaved (lab §5.6), so a mutable label shared by concurrent variants would make runs depend on timing. The lab therefore pins versions, and the prose and snippet show the label workflow (`update_prompt(..., new_labels=["production"])`). `provenance.notes` states this.
 
-`prepare` (version `1`), idempotent: ensures prompts `banking77-intent-classifier` (v1, v2) and `banking77-reply-drafter` (v1) exist. Each prompt's `config` stores `{"content_sha": ...}`; a version is created only if no existing version matches. Labels are set to `production` → classifier v2 (the incident state) and `stable` → v1. The resolved version numbers are stored in artifacts and handed to variants as resources. Prompt fetches use the SDK cache (default TTL); a cold fetch is part of the first sample's latency and shows up as a `prompt_fetch` span.
+`prepare` (version `1`), idempotent: `pctx.prompts.ensure(...)` (EXT-17) ensures prompts `banking77-intent-classifier` (v1, v2) and `banking77-reply-drafter` (v1) exist. A version is created only if the latest text differs. Prompt text hashes are part of each variant's `params`. Labels are set to `production` → classifier v2 (the incident state) and `stable` → v1. The resolved version numbers are stored in artifacts and handed to variants as resources. Prompt fetches use the SDK cache (default TTL); a cold fetch is part of the first sample's latency and shows up as a `prompt_fetch` stage. In fake and replay modes `InMemoryPromptRegistry` stands in, and the read-back metrics come from recorded enrichment fixtures.
 
 ## 5. Metrics (`MetricDef`s, chip order)
 
 Two sources:
 - **(lab)**: the lab's own measurement (lab §5): `wall_ms`, `CallRecord` usage and pricing, scores.
-- **(read-back)**: the Langfuse public API after ingestion, via the enrichment hook (CR-L8). Per sample it stores `trace_complete: bool`, `span_ms: {classify, validate, draft}`, `generations: int`, `generations_prompt_linked: int`, `trace_cost_usd: float | None`.
+- **(read-back)**: the Langfuse public API after ingestion, via the enrichment hook (EXT-16, `GET /api/public/v2/observations?traceId=`). Per sample it stores `trace_complete: bool`, `span_ms: {classify, validate, draft}`, `generations: int`, `generations_prompt_linked: int`, `trace_cost_usd: float | None`.
 
 | id | label | format | prec | unit | better | Source and computation |
 |---|---|---|---|---|---|---|
@@ -95,7 +95,7 @@ Two sources:
 | `traced_share` | Requests traced | percent | 0 | null | up | read-back: share of requests whose trace exists with the root span, the 3 child spans and 2 generations carrying usage |
 | `prompt_linked_share` | Prompt-linked calls | percent | 0 | null | up | read-back: Σ `generations_prompt_linked` / Σ LLM calls the lab made (`CallRecord` count). Unsampled or untraced calls count as unlinked. |
 
-Eight metrics (the maximum). Diagnostics: `trace_cost_usd` vs lab cost deviation, `orphan_generation_share` (gateway generations under a trace id whose app trace was not sampled; shows whether LiteLLM honours the parent's sampled flag), ingestion delay, cold prompt-fetch time, `cached_prompt_share`, mean classifier completion tokens per variant (quoted in prose).
+Eight metrics (the maximum). `trace_shape` identifies spans by stage name (`classify`, `validate`, `draft`) under whatever root the runner names (`<lesson>/<variant>`), so the tree checks do not depend on the root's name. Diagnostics: `trace_cost_usd` vs lab cost deviation, `orphan_generation_share` (gateway generations under a trace id whose app trace was not sampled; the lab sends flags `00` for those (EXT-15), so this shows whether LiteLLM honours the sampled bit; reported in step 6 prose, no claim), ingestion delay, cold prompt-fetch time, `cached_prompt_share`, mean classifier completion tokens per variant (quoted in prose).
 
 ## 6. Claims
 
@@ -115,25 +115,25 @@ No claim on intent accuracy differences between v1 and v2: the prose quotes both
 
 ## 7. Cost estimate
 
-Prices (OpenCode, 2026-11-30, USD per 1M tokens): `deepseek-v4.1-flash` input 0.12, cached 0.0024, output 0.48 (60% promo; list 0.30 / 1.20). Langfuse read-back and prompt API calls cost nothing (self-hosted).
+Prices (OpenCode Go list prices, `GET https://opencode.ai/inference/go/v1/models`, 2026-11-30, `pricing.toml` version `2026-11-30-go`, USD per 1M tokens): `deepseek-v4.1-flash` input 0.15, cached 0.003, output 0.60. Costs are at list price (decisions: "Cost metric"); runs avoid Go's 2× windows. Langfuse read-back and prompt API calls cost nothing (self-hosted).
 
 Token estimate per request: classify input ≈ 100 (instructions) + ~700 (77 intent names) + 15 (message) = 815. Classify output ≈ 12 (v1) or ≈ 90 (v2). Draft input ≈ 145, output ≈ 75.
 
 | Variant | Requests | Input | Output | USD |
 |---|---|---|---|---|
-| `v2_gateway_only` | 200 | 192 k | 33 k | 0.039 |
-| `v2_traced` | 200 | 192 k | 33 k | 0.039 |
-| `v2_managed` | 200 | 192 k | 33 k | 0.039 |
-| `v1_managed` | 200 | 192 k | 17 k | 0.031 |
-| `v1_sampled_25` | 200 | 192 k | 17 k | 0.031 |
-| **Total** | 1,000 | 0.96 M | 0.13 M | **≈ $0.18** |
+| `v2_gateway_only` | 200 | 192 k | 33 k | 0.049 |
+| `v2_traced` | 200 | 192 k | 33 k | 0.049 |
+| `v2_managed` | 200 | 192 k | 33 k | 0.049 |
+| `v1_managed` | 200 | 192 k | 17 k | 0.039 |
+| `v1_sampled_25` | 200 | 192 k | 17 k | 0.039 |
+| **Total** | 1,000 | 0.96 M | 0.13 M | **≈ $0.22** |
 
-**With the 1.5× safety factor: ≈ $0.27 < $0.50.** At list price: ≈ $0.45 without the safety factor, so n = 150 would be needed to pass the guard. The 77-name prefix is identical across requests, so DeepSeek's implicit cache should lower real input cost; `cached_prompt_share` reports it. There is no judge in this lesson.
+**With the 1.5× safety factor: ≈ $0.34 < $0.50.** If Go prices rise or a run lands in a 2× window, n = 150 is the fallback (decisions: shrink n rather than switch models). The 77-name prefix is identical across requests, so DeepSeek's implicit cache should lower real input cost; `cached_prompt_share` reports it. There is no judge in this lesson.
 
 ## 8. Lesson-specific resources
 
 - Langfuse (self-hosted v4, infra): tracing, prompt management, public API read-back. Prompts `banking77-intent-classifier` (v1, v2) and `banking77-reply-drafter` (v1); labels `production`, `stable`.
-- LiteLLM `model_info` prices for `chat-small` must match `pricing.toml` (`deepseek-v4.1-flash`), or Langfuse shows cost 0 or a wrong cost (C9 catches it).
+- LiteLLM `model_info` prices for `chat-small` already match `pricing.toml` (`deepseek-v4.1-flash` 1.2e-7 / 4.8e-7 / 2.4e-9 in `infra/litellm/config.yaml`). C9 still catches drift.
 - No database or vector store.
 
 ## 9. Layered Architecture Plan (Inside-Out)
@@ -144,42 +144,45 @@ Package `lab/src/lab/lessons/observability_langfuse/`.
   - `dataset.py`: parquet rows → `IntentSample(id, stratum=label_name, text, label)`, label normalisation.
   - `prompts.py`: prompt texts, `content_sha`, `compile`.
   - `parsing.py`: classifier output → intent.
-  - `trace_shape.py`: `summarize_trace(observations) -> TraceSummary` (complete?, span durations, generation count, prompt-linked count, cost), `is_sampled(trace_id, rate)` (TraceIdRatio rule on the low 64 bits, the same rule as OTel).
+  - `trace_shape.py`: `summarize_trace(observations) -> TraceSummary` (complete?, span durations, generation count, prompt-linked count, cost). Whether a sample was sampled comes from `SampleRecord.traced` (EXT-15), not from a lesson-local rule.
   - `scoring.py`, `metrics.py` (8 specs; read-back aggregators read the enrichment scores).
   - `narrative.py` (`build_lesson`, `CLAIMS`, scenes).
 - **Layer 2**:
-  - `app.py`: the triage pipeline, instrumentation-agnostic. It takes a `Tracing` strategy: `NoTracing`, `SdkTracing(client, sample_rate)`.
+  - `app.py`: the triage pipeline. It only opens `ctx.stage(...)` blocks; whether they become spans is the variant's `TracingPolicy` (EXT-15).
   - `variants.py`: 5 variants.
-  - `prepare.py`: idempotent prompt registry.
-  - `enrich.py`: per-sample read-back via `TraceReader`, polling with a timeout.
+  - `prepare.py`: idempotent prompt registration via `pctx.prompts` (EXT-17).
+  - `enrich.py`: the `Enrichment` (EXT-16): per-sample read-back via `TraceReader.observations`, which polls until observations settle.
   - `__init__.py` `LESSON = LessonModule(id="observability-langfuse", roles=frozenset({"classifier", "drafter"}), dataset=SOURCE, default_sample=200, sample_seed=20261130, stratify=True, ..., enrichment=ENRICHMENT)`.
-- **Layer 3**: `LangfuseTraceReader(TraceReader)` (framework adapter per CR-L8): `GET /api/public/traces/{id}` (or v2 observations endpoint, verified against the v4 OpenAPI). Lesson-local `LangfusePromptRegistry` wraps SDK `create_prompt`, `get_prompt`, `update_prompt`.
+- **Layer 3** (framework-owned): `LangfuseTraceReader` (EXT-16, v2 observations endpoint; the v1 trace endpoint is disabled on the events-only v4 server) and `LangfusePromptRegistry` (EXT-17). Nothing lesson-local.
 - **Layer 4**: registry entry; `models.toml` `[lessons.observability-langfuse.roles] classifier = "chat-small"`, `drafter = "chat-small"`.
 
 ## 10. Change requests
 
 Contract: **none** (8 metrics, 7 steps, kinds `client`, `service`, `gateway`, `llm`, `observability`, `document`).
 
-Lab framework:
-- **CR-L7 per-variant tracing ownership.** `Variant.tracing: Literal["framework", "app", "off"] = "framework"`.
-  - `"framework"`: today's behaviour (lab sample span + `traceparent`).
-  - `"app"`: no lab span. `RunContext.langfuse` exposes a configured SDK v5 client. The gateway adapter injects `traceparent` from the **current OTel context**, so app spans parent the gateway generations. `SampleRecord.trace_id` comes from the variant output.
-  - `"off"`: no span and no `traceparent`.
-  - `PrepareContext.langfuse` is added for prompt registration.
-  - Why: this lesson's subject is the instrumentation itself.
-- **CR-L8 post-run enrichment hook + `TraceReader` port.** `LessonModule.enrichment: Enrichment | None` (`version`, `run(ctx, variant_id, records) -> Mapping[sample_id, Scores]`). `lab run` calls it after the variant completes and the tracer flushes, polling Langfuse (≤ 90 s ingestion, infra §4.3). Results are cached as `enrichment.jsonl` next to `samples.jsonl` and keyed by enrichment version (part of the config hash). Aggregation sees the merged scores. `lab export` stays offline. A missing enrichment for a variant that needs it is a new export issue `E13 enrichment_missing`. Why: observability numbers must come from what Langfuse stored, and that only exists after ingestion.
-- **CR-L9 SDK version.** The lab spec pins `langfuse>=3,<4`, but decisions.md fixes a v4 server, and infra notes Python SDK v5 (current 5.2.0) requires server ≥ 4.59. Align on `langfuse>=5,<6` (for the reconciling agent).
-- **CR-L1** (optional): `pinned_sample_ids` for the scene anchor.
-- **CR-L2**: reasoning-off alias extras (shared).
+Lab framework (ids from `.planning/lab-extensions/spec.md`):
+- **Blocking:**
+  - EXT-24 (OpenCode Go session header and quota stop; every live lesson);
+  - EXT-1 (reasoning probe);
+  - EXT-11 (`ctx.stage` spans carry the stage `traceparent`; replaces the `@observe` app spans);
+  - EXT-15 (tracing policy off / on / sampled; replaces CR-L7 "app" mode and `PrepareContext.langfuse`);
+  - EXT-16 (enrichment, `TraceReader`, E13, `lab enrich`; was CR-L8);
+  - EXT-17 (`PromptRegistry`, `ctx.chat(prompt=)`, `LAB_TRACING_GENERATIONS`; replaces the lesson-local registry).
+- **Conditional:** EXT-2 (`proxy.metadata` for the prompt reference), if the Q1 spike picks the native gateway link.
+- **Already done or rejected:**
+  - CR-L9: the SDK pin is already done (`langfuse>=5,<6`).
+  - CR-L1: `pinned_sample_ids` is rejected; the anchor comes from a seeded selector over sampled records.
+  - CR-L2 became EXT-1.
 
-Infra:
-- **CR-I1 gateway prices for the decided models.** `infra/litellm/config.yaml` `model_info` must carry the decisions.md models' prices (`deepseek-v4.1-flash`: input 1.2e-7, output 4.8e-7, cache read 2.4e-9 per token). Without them, Langfuse cost per trace is wrong (C9). The infra plan still lists older model picks; the reconciler owns this change.
-- **CR-I2 (only if Q1 resolves to the fallback)**: a way to run LiteLLM with the Langfuse callback off for this lesson's run (env-driven `callbacks`), because per-request `x-litellm-disable-callbacks` is a LiteLLM **Enterprise** feature (docs, verified 2026-11-30).
+Infra (ids from `.planning/infra-extensions/spec.md`):
+- INF-1: reasoning off.
+- CR-I1 gateway prices: already done; `model_info` prices for every alias match `pricing.toml`.
+- INF-7 (was CR-I2): a no-callbacks LiteLLM config, only if the Q1 spike fails.
 
 ## 11. Files Impacted
 
 - **Create**: `lab/src/lab/lessons/observability_langfuse/{__init__,dataset,prompts,parsing,trace_shape,scoring,metrics,app,variants,prepare,enrich,narrative}.py`; `lab/tests/lessons/observability_langfuse/{test_dataset,test_parsing,test_trace_shape,test_metrics,test_app,test_prepare,test_narrative}.py`; fixtures: `datasets/observability-langfuse/{banking77_10.jsonl,ATTRIBUTION.md}`, `cassettes/observability-langfuse/*`, `results/observability-langfuse/{records,enrichment}/*.jsonl`, `langfuse/trace_*.json` (recorded real API responses for `trace_shape` tests).
-- **Modify**: registry, `lab/config/models.toml` (lesson roles), `lab/datasets.lock.toml`, `lessons/observability-langfuse.json` (export), `lessons/catalog.json` (publish). Framework files for CR-L7 and CR-L8 belong to the lab owner.
+- **Modify**: registry, `lab/config/models.toml` (lesson roles), `lab/datasets.lock.toml`, `lessons/observability-langfuse.json` (export), `lessons/catalog.json` (publish). Framework files (EXT-11, EXT-15, EXT-16, EXT-17) belong to `.planning/lab-extensions/`.
 
 ## 12. Testing & Verification Strategy
 
@@ -187,20 +190,23 @@ Infra:
   - Label normalisation (`Refund_not_showing_up`, `reverted_card_payment?`, unknown → wrong).
   - Classifier parsing for v1 and v2 JSON.
   - `summarize_trace` on recorded Langfuse API responses: a complete trace; a trace with a missing `draft` span (incomplete); standalone gateway generations (incomplete, 0 spans); a generation with a prompt link vs without; cost sum.
-  - `is_sampled` determinism, and a ~25% rate over 10k synthetic ids.
+  - Orphan detection: a gateway generation under the trace id of a sample with `traced = False` counts as an orphan.
   - Aggregators return `null` span p50s when no complete trace exists.
   - Claims pass on the recorded fixture and fail on a tampered copy.
 - **Orchestration**:
-  - `app.py` with `FakeGateway` + an in-memory span recorder: span tree shape, `traceparent` present only when tracing is on.
-  - `prepare` idempotence against a fake registry: a second run creates no versions.
+  - `app.py` with `FakeGateway` + a recording tracer: span tree shape, each generation's `traceparent` names its stage span, and `traceparent` is absent when tracing is off and has flags `00` when unsampled.
+  - `prepare` idempotence against `InMemoryPromptRegistry`: a second run creates no versions.
 - **Integration (manual, needs infra)**: one live sample per variant. Check in the Langfuse UI that the tree matches `narrative.md`, that gateway generations nest, and that the prompt link is visible. Then run enrichment and confirm `traced_share` is 1 or 0 as expected.
 - **Narrative**: `build_lesson` validates; E7 clean; payloads from records.
-- **Live**: `lab doctor` (Langfuse auth, reasoning probe), `lab estimate` ≤ $0.33, full run, `lab report` (ingestion delay, orphan share, cost deviation), `lab export`.
+- **Live**: `lab doctor` (Langfuse auth, reasoning probe), `lab estimate` ≤ $0.33, full run (enrichment runs after each listed variant; `lab enrich observability-langfuse` re-runs it if ingestion lagged), `lab report` (ingestion delay, orphan share, cost deviation), `lab export`.
 
-## 13. Open Questions
+## 13. Resolved questions (wave 2 review)
 
-1. **Q1 Prompt linking for gateway-created generations.** Langfuse links a generation to a prompt version when the generation carries the prompt reference. Here generations are created by LiteLLM's `langfuse_otel` callback, not the app. The spike (todo) checks whether request `metadata` reaches Langfuse as the observation's prompt name and version through that callback. If it does not, the fallback is that the app creates the generation itself (`as_type="generation"`, `prompt=...`, usage and cost from the response) with the gateway callback off for this lesson's run (CR-I2). In that fallback, `prompt_linked_share` still measures the native link, and the trace shape is unchanged for the reader.
-2. **Q2 Read-back endpoint.** `GET /api/public/traces/{id}` vs `GET /api/public/v2/observations?traceId=` on Langfuse v4.88; does it expose `promptName`/`promptVersion` and cost per observation? Verify against the server OpenAPI (infra V6).
-3. **Q3 Per-variant `sample_rate`.** The SDK `Langfuse(sample_rate=...)` client is keyed by public key, so two clients with different rates in one process may conflict. If so, the app applies the same TraceIdRatio rule itself and the snippet still shows `sample_rate`. The prose says which mechanism ran.
-4. **Q4 Gateway and sampled flag.** If LiteLLM ignores `traceparent`'s sampled bit, unsampled requests still create orphan generations. Report it as a finding (`orphan_generation_share`) or suppress it? Plan: report it in step 6 prose, without a claim.
-5. **Q5 Banking77 regression realism.** "Explain your reasoning first" is a common prompt edit that adds output tokens on every call. If intent accuracy rises with v2, step 5's story becomes a tradeoff ("v2 buys X points of accuracy for Y ms"). The prose is neutral on accuracy for that reason. Confirm with the author that this framing is acceptable.
+1. **Q1 Prompt linking** (decisions):
+   - Run a 1-hour spike first. Prefer LiteLLM-created generations linked to prompt versions (`ctx.chat(prompt=)` sent as `proxy.metadata`, EXT-2/EXT-17).
+   - If the spike fails, the lab creates the generations (`LAB_TRACING_GENERATIONS=lab`, EXT-17) with the gateway callback off for that run (INF-7: `make litellm-no-callbacks`, then `make litellm-default`).
+   - Either way, `prompt_linked_share` measures the native Langfuse link, and `provenance.notes` names the mode. This is the only lesson-level unknown, and it is settled by the spike.
+2. **Q2 Read-back endpoint:** `GET /api/public/v2/observations?traceId=` (EXT-16). The v1 trace endpoint is disabled on the events-only v4 server. Infra pre-flight confirms that `promptName`/`promptVersion` and cost appear per observation.
+3. **Q3 Per-variant `sample_rate`:** EXT-15 decides sampling in the lab with the SDK's rule, so no second SDK client is needed. The snippet shows `sample_rate=0.25`, and the prose says the lab applied the same rule.
+4. **Q4 Gateway and sampled flag:** report `orphan_generation_share` in step 6 prose, without a claim.
+5. **Q5 Regression realism:** decisions. If accuracy rises with v2, the tradeoff framing is fine; the prose stays neutral on accuracy.

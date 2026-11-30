@@ -2,8 +2,8 @@
 
 Storyboard for `narrative.py::build_lesson`. Conventions as in lesson 1:
 
-- `{v.m}` is `fmt(results, v, m)`.
-- `{diag.v.key}` is a diagnostic or a pure computation over `results.variants[v].records` and their enrichment scores.
+- `{v.m}` is `lab.authoring.fmt_metric(results, v, m)`.
+- `{diag.v.key}` is a diagnostic or a pure computation over `results.variants[v].records` and their enrichment scores, formatted with `lab.authoring.fmt_diag` (EXT-19).
 - `{ex.v.<selector>}` is a truncated real payload.
 - `{n}` is the sample size.
 
@@ -182,6 +182,6 @@ Flows reuse the same skeleton: 0 `msg` query→app (payload = the anchor message
 | sampling | tradeoff | v1_sampled_25 | traced ≈ 25% |
 | recap | recap | v1_managed | — |
 
-`trace_url` per step: the representative sample's trace (the lab's `traces.trace_url`, null until a public HTTPS Langfuse exists; with `tracing="app"` the trace id comes from the variant output, per CR-L7).
+`trace_url` per step: the representative sample's trace (the lab's `traces.trace_url`, null until a public HTTPS Langfuse exists, decisions). Sampled-out samples have `traced = False` (EXT-15), so the representative sample is chosen among traced ones.
 
-`provenance.models`: `classifier` and `drafter` → `deepseek-v4.1-flash`. `provenance.datasets`: BANKING77 (CC-BY-4.0, pinned revision, `"test split, stratified by intent"`, 200). `provenance.notes` (computed): Langfuse server and SDK versions, pricing version and promo flag, the version-pinning note, which sampling mechanism ran (SDK or app rule, Q3), the prompt-link mechanism (Q1), and the mean ingestion delay.
+`provenance.models`: `classifier` and `drafter` → `deepseek-v4.1-flash`. `provenance.datasets`: BANKING77 (CC-BY-4.0, pinned revision, `"test split, stratified by intent"`, 200). `provenance.notes` (computed): Langfuse server and SDK versions, pricing version ("costs at OpenCode Go list prices"), the version-pinning note, that sampling used the SDK's TraceIdRatio rule applied by the lab (EXT-15), the prompt-link mechanism (gateway or lab generations, spec Q1), that the lab built the same span tree with its own stage spans (the root is named `<lesson>/<variant>`, not `triage`), and the mean ingestion delay.

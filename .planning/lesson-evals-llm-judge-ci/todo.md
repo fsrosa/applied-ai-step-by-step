@@ -2,8 +2,9 @@
 
 ## Preparation
 - [ ] Lab framework merged (runner, export, custom `MetricSpec` aggregation, `HuggingFaceFiles`, `GatewayChatModel` with `with_structured_output`).
-- [ ] CR-L4: add `deepeval==4.3.6` and `pyarrow` to the `eval` extra; CR-L2 reasoning-off extras for `judge` and `chat-small`.
-- [ ] Resolve spec §12 Q1 (judge reasoning), Q3 (article text in cassettes), Q4 (A/A temperature).
+- [ ] Lab extensions merged (`.planning/lab-extensions/`): blocking EXT-24, EXT-1 (reasoning probe) and EXT-21 (core `pyarrow`, `eval` extra with `deepeval==4.3.6`); also EXT-19.
+- [ ] Infra INF-1 merged: reasoning off on the `judge` and `chat-small` deployments; `lab doctor` shows zero reasoning tokens.
+- [x] Grilled in wave 2 (`.planning/review-wave2.md`); spec §12 resolved by decisions; `state: confirmed`.
 - [ ] `lab datasets fetch/lock evals-llm-judge-ci` at revision `bfc121155064afa2d81b5505682ffc0d96f4334c`.
 - [ ] `pricing.toml` has `gpt-6-luna` and `deepseek-v4.1-flash` at the 2026-11-30 prices.
 
@@ -11,7 +12,7 @@
 - [ ] 1. Layer 1 + unit tests:
   - [ ] `dataset.py`: parquet rows → `ArticleSample`, label rule, seeded pair
   - [ ] `gate.py`: gate + `min_detectable_drop`
-  - [ ] `scoring.py`: count scores
+  - [ ] `scoring.py`: count scores (+ round-trip test through the result store)
   - [ ] `stats.py`: agreement, κ
   - [ ] `metrics.py`: 6 `MetricSpec`s
 - [ ] 2. `templates.py` and `prompts.py` (naive prompt, GEval criteria, steps and rubric, summarizer v1/v2).

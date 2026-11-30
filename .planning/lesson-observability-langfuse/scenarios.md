@@ -11,7 +11,7 @@
 - [ ] The app sends no `traceparent` in this variant (fake-gateway test).
 
 ## Scenario 2: One trace per request with nested gateway generations
-**Given:** The app is wrapped with `@observe` (root `triage`, children `classify`, `validate`, `draft`).
+**Given:** The app opens stages `classify`, `validate`, `draft` under the per-request root span (`ctx.stage`, EXT-11), the same tree the snippet builds with `@observe`.
 **When:** The same messages are processed.
 **Then:** Each request has one trace. The gateway's generations appear under `classify` and `draft` with model, tokens and cost. Step 2 shows the span breakdown and names the slow step.
 
@@ -19,6 +19,7 @@
 - [ ] `summarize_trace` marks a recorded real trace complete, and marks traces with a missing span or standalone generations incomplete.
 - [ ] Claims C2 and C3 hold, or the prose is revised before export.
 - [ ] A manual check in the Langfuse UI matches the span tree in `narrative.md`.
+- [ ] Each gateway generation's parent is its stage span, not the root (EXT-11 `traceparent` scoping).
 
 ## Scenario 3: Cost per trace matches the provider's prices
 **Given:** LiteLLM `model_info` carries the `deepseek-v4.1-flash` prices from `pricing.toml`.
@@ -68,10 +69,10 @@
 - [ ] `make contract-check` passes on the exported file.
 
 ## Scenario 8: The run stays within budget
-**Given:** `LAB_MAX_USD=0.50`; `deepseek-v4.1-flash` at 0.12 / 0.0024 / 0.48 per 1M.
+**Given:** `LAB_MAX_USD=0.50`; `deepseek-v4.1-flash` at 0.15 / 0.003 / 0.60 per 1M (OpenCode Go list).
 **When:** `lab estimate observability-langfuse` runs.
 **Then:** Estimate × 1.5 ≤ $0.50 at n = 200 (≈ $0.27), and the actual spend is ≤ $0.50.
 
 ### Acceptance Criteria
 - [ ] Doctor confirms reasoning off on `chat-small` and Langfuse auth before the run.
-- [ ] If list prices apply, n is reduced to 150 before the run.
+- [ ] If the estimate × 1.5 exceeds $0.50 (price rise or a 2× window), n is reduced to 150 before the run.

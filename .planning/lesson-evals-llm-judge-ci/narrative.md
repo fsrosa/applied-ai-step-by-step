@@ -2,8 +2,8 @@
 
 Storyboard for `narrative.py::build_lesson`. Same interpolation conventions as lesson 1:
 
-- `{v.m}` is `fmt(results, v, m)`.
-- `{diag.v.key}` is a diagnostic or a pure computation over `results.variants[v].records`.
+- `{v.m}` is `lab.authoring.fmt_metric(results, v, m)`.
+- `{diag.v.key}` is a diagnostic or a pure computation over `results.variants[v].records`, formatted with `lab.authoring.fmt_diag` (EXT-19) or `format_value`.
 - `{gate.a_b.field}` is `gate(records(a), records(b))` (spec §3.1), e.g. `{gate.v1_v2.drop}`. Points (pp) are formatted as `format_value(drop, percent p0)` without the sign.
 - `{ex.v.<selector>}` is a truncated real payload.
 - `{n}` is 83 articles; `{items}` is 166 labeled summaries.
@@ -33,7 +33,7 @@ No number below is a result. Qualitative verbs only where claims C1–C8 back th
 | `summarizer` | llm | Summarizer | 2,1 | 1, 5–8 (sublabel `via LiteLLM`) |
 | `samples` | document | 3 example outputs | 4,1 | 1 |
 | `prod` | generic | Production | 5,1 | 1 |
-| `humans` | human | Expert raters | 0,0 | 2–4 (muted in 5–8) |
+| `humans` | human | Expert raters | 0,0 | 2–4 (exits at step 5) |
 | `dataset` | dataset | SummEval | 0,1 | 2–8 (sublabel `{n} CNN/DM articles`) |
 | `judge` | evaluator | Judge | 2,1 in 2–4, then **moves** to 4,1 in 5–8 | sublabel per step |
 | `agreement` | validator | Agreement check | 2,0 in 2–4, then moves to 4,0 | |
@@ -42,7 +42,12 @@ No number below is a result. Qualitative verbs only where claims C1–C8 back th
 
 `judge` and `agreement` keep their ids and kinds across steps. The site animates the move to the right in step 5 when the summarizer enters at (2,1), which shows the calibrated judge joining the pipeline.
 
-Links: `dev-summarizer`, `prompt-summarizer` (none arrow, label `system prompt`), `summarizer-samples`, `samples-prod`; `dataset-judge` (label `article + summary`), `humans-agreement` (label `expert labels`), `judge-agreement` (label `verdicts`); `dataset-summarizer`, `summarizer-judge`, `judge-gate`, `baseline-gate` (both).
+Links per step range:
+- Step 1: `dev-summarizer`, `prompt-summarizer` (none arrow, label `system prompt`), `summarizer-samples`, `samples-prod`.
+- Steps 2–4: `dataset-judge` (label `article + summary`), `humans-agreement` (label `expert labels`), `judge-agreement` (label `verdicts`).
+- Steps 5–8: `dataset-summarizer`, `prompt-summarizer`, `summarizer-judge`, `judge-agreement` (muted); from step 6 also `judge-gate` and `baseline-gate` (both).
+
+Geometry check (wave 2): in steps 5–8, `humans-agreement` (0,0)→(4,0) would pass through `prompt` (2,0) and `dataset-judge` (0,1)→(4,1) through `summarizer` (2,1). Both would raise the `link_crosses_entity` warning. So `humans` exits at step 5 and `dataset-judge` is replaced by `dataset-summarizer` plus `summarizer-judge`. Every other link joins adjacent cells or crosses only empty cells.
 
 ---
 
@@ -114,7 +119,7 @@ Links: `dev-summarizer`, `prompt-summarizer` (none arrow, label `system prompt`)
 - **changes**: add "Summarizer, prompt v1, all {n} articles"; update "Judge moves into the pipeline"; add "Baseline verdicts stored"
 - **code** (python, ~12 lines): loop over articles: summarize with v1, `rubric.a_measure(LLMTestCase(input=article, actual_output=summary))`, store `{article_id: passed}`.
 - **metrics expected**: faithful rate high; calibration chips `—`.
-- **scene**: `humans` muted; `agreement` moves to (4,0), muted, badge `{judge_rubric.catch_rate} caught` (info); `prompt` (2,0, label `Prompt v1`, idle); `summarizer` enters (2,1, active); `judge` moves to (4,1), sublabel `G-Eval rubric`. Flows: 0 `article` dataset→summarizer, payload = the anchor article's first sentence; 1 `summary` summarizer→judge request, payload = the recorded v1 summary; 2 `score` judge→agreement event, label `passes` or `fails` from that record. The gate does not exist yet.
+- **scene**: `humans` exits; `agreement` moves to (4,0), muted, badge `{judge_rubric.catch_rate} caught` (info); `prompt` (2,0, label `Prompt v1`, idle); `summarizer` enters (2,1, active); `judge` moves to (4,1), sublabel `G-Eval rubric`. Flows: 0 `article` dataset→summarizer, payload = the anchor article's first sentence; 1 `summary` summarizer→judge request, payload = the recorded v1 summary; 2 `score` judge→agreement event, label `passes` or `fails` from that record. The gate does not exist yet.
 
 ## Step 6 — `gate-catches`
 
@@ -127,7 +132,7 @@ Links: `dev-summarizer`, `prompt-summarizer` (none arrow, label `system prompt`)
 - **callout** insight: "A typical failing v2 summary: {ex.sut_v2.faithful==False.summary}. Background that may well be true, but is not in the article."
   The callout text is assembled from a real record (≤ 1 sentence, truncated). If the selected record is not an addition-type failure, `build_lesson` uses the generic sentence without the second half.
 - **changes**: update "Prompt v1 → v2"; add "Paired gate: tolerance 5 pt, McNemar p < 0.05"; add "Gate status: fail"
-- **code** (yaml, ~22 lines): GitHub Actions job `eval-gate` triggered on `paths: ["prompts/**"]`. It runs `uv run lab run <lesson> --variants sut_candidate --max-usd 0.10` with `OPENCODE`-backed gateway secrets, then `uv run pytest tests/eval_gate.py`. A comment notes that in this repo the job replays recorded verdicts instead.
+- **code** (yaml, ~22 lines): GitHub Actions job `eval-gate` triggered on `paths: ["prompts/**"]`. It runs `uv run lab run <lesson> --variant sut_candidate --max-usd 0.10` with `OPENCODE`-backed gateway secrets, then `uv run pytest tests/eval_gate.py`. A comment notes that in this repo the job replays recorded verdicts instead.
 - **in_production**:
   1. "In pipelines I have built, prompt and model changes go through the same gate as code: a fixed eval set, a frozen judge, a paired comparison against the last accepted run, and a spend cap on the eval job. The gate's output is a diff of verdicts per case, so a reviewer can open the failing cases instead of arguing about an average."
 - **metrics expected**: faithful rate down (C5); gen cost up (C8); judge cost per item similar to step 5.
@@ -170,4 +175,4 @@ Links: `dev-summarizer`, `prompt-summarizer` (none arrow, label `system prompt`)
 | noise-floor | tradeoff | sut_v1_rerun | ≈ baseline, gate pass |
 | recap | recap | sut_v1 | — |
 
-`provenance.models`: `generator` → `deepseek-v4.1-flash`, `judge` → `gpt-6-luna`. `provenance.datasets`: SummEval (MIT, pinned revision, subset string, sample size 83). `provenance.notes` (computed): pricing version and promo flag, label rule, pair design, judge versions, GEval scoring mode (logprob-weighted or raw), DeepEval version, `judge_error_rate`, the CI-replay statement.
+`provenance.models`: `generator` → `deepseek-v4.1-flash`, `judge` → `gpt-6-luna`. `provenance.datasets`: SummEval (MIT, pinned revision, subset string, sample size 83). `provenance.notes` (computed): pricing version ("costs at OpenCode Go list prices"), label rule, pair design, judge versions, GEval scoring mode (logprob-weighted or raw), DeepEval version, `judge_error_rate`, the CI-replay statement.

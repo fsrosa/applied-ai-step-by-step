@@ -14,10 +14,10 @@ Lesson metadata (for `build_lesson`):
 ## Placeholder convention
 
 Numbers in prose, badges and payloads are never typed by hand (lab §4.4):
-- `{metric@variant}` → `lab.authoring.fmt(results, variant, metric)` (contract formatting).
-- `{diag:key@variant}` → `fmt_diag(results, variant, key)` (LCR-8), e.g. `crash_rate`, `dedup_hits_total`, `tool_calls_p95`.
+- `{metric@variant}` → `lab.authoring.fmt_metric(results, variant, metric)` (contract formatting).
+- `{diag:key@variant}` → `fmt_diag(results, variant, key, ...)` (EXT-19), e.g. `crash_rate`, `dedup_hits_total`, `tool_calls_p95`.
 - `{n}` → `results.variants[v].sample_size`; `{model:generator}` → upstream id from `results.provenance.models` (role `generator`).
-- `{differs:metric@a|b}` → computed sentence: "changes from A to B" when Wilson intervals do not overlap, otherwise "is A versus B, inside the noise at n={n}".
+- `{differs:metric@a|b}` → `differs(results, metric, a, b)` (EXT-19), a computed sentence: "changes from A to B" when Wilson intervals do not overlap, otherwise "is A versus B, inside the noise at n={n}".
 - Payload previews come from `example(results, variant, where=...)`, truncated to 120 chars.
 
 ## Base entities (positions are fixed across steps; ids keep their kind)
@@ -79,7 +79,7 @@ Group `graph` "LangGraph graph": members `agent`, `read_tools`, `write_tools` (+
 - **title:** The process dies right after a write. Now what?
 - **body:**
   1. "Agent runs last tens of seconds and many calls. Deploys, OOM kills and node restarts happen inside that window. We inject a crash right after the first write commits, before the graph has saved anything."
-  2. "With no saved state the only option is to start over. The rerun reads everything again and pays for every call again: **{tokens_per_task@crash_restart}** tokens per task against **{tokens_per_task@graph_baseline}**. It also meets a store that has already changed. The order it wants to cancel is no longer pending. Success {differs:success_rate@graph_baseline|crash_restart}."
+  2. "With no saved state the only option is to start over. The rerun reads everything again and pays for every call again: **{tokens_per_request@crash_restart}** tokens per task against **{tokens_per_request@graph_baseline}**. It also meets a store that has already changed. The order it wants to cancel is no longer pending. Success {differs:success_rate@graph_baseline|crash_restart}."
 - **callout (insight):** "Restarting from zero is not neutral. The world moved on, and the second attempt starts from a stale picture of it."
 - **changes:** add "Crash injected after the first committed write"; update "Recovery = rerun the task from scratch"
 - **code (python, caption "Deterministic crash injection"):**
@@ -114,7 +114,7 @@ Group `graph` "LangGraph graph": members `agent`, `read_tools`, `write_tools` (+
 - **title:** Checkpoint every step, resume the thread instead of the task
 - **body:**
   1. "LangGraph saves graph state after every step to a checkpointer, keyed by `thread_id`. Ours is Postgres. After the crash the runner calls the same thread again with no new input, and the graph continues from the last saved step."
-  2. "Resume has its own trap. The crash hit after the write but before the checkpoint, so the write step runs again. Write tools take an idempotency key derived from the tool call id, so the replay returns the stored result and changes nothing ({diag:dedup_hits_total@crash_resume} replayed writes absorbed). Tokens fall back to **{tokens_per_task@crash_resume}** per task."
+  2. "Resume has its own trap. The crash hit after the write but before the checkpoint, so the write step runs again. Write tools take an idempotency key derived from the tool call id, so the replay returns the stored result and changes nothing ({diag:dedup_hits_total@crash_resume} replayed writes absorbed). Tokens fall back to **{tokens_per_request@crash_resume}** per task."
 - **callout (tip):** "Checkpoints give you resume. Idempotency keys make resume safe. You need both."
 - **changes:** add "Postgres checkpointer (AsyncPostgresSaver)"; add "Idempotency key on every write tool"; update "Recovery = resume the same thread_id"
 - **code (python, caption "Resume from the last checkpoint; replayed writes are no-ops"):**

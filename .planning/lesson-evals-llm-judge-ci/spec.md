@@ -1,5 +1,5 @@
 ---
-state: draft
+state: confirmed
 complexity: medium
 ticket: N/A
 branch: main
@@ -9,7 +9,7 @@ branch: main
 
 Title (catalog): **Evals: from dataset to regression in CI**. Track: Foundations. Level: intermediate. Reading time: 12 min.
 
-Binding inputs: `AGENTS.md`, `.planning/decisions.md` (wins), `.planning/lesson-contract/spec.md`, `contract/src/lesson_contract/{models,authoring}.py`, `.planning/lab/spec.md` §4–§6, `.planning/infra/spec.md`. Storyboard: `narrative.md`.
+Binding inputs: `AGENTS.md`, `.planning/decisions.md` (wins), `.planning/lesson-contract/spec.md`, `contract/src/lesson_contract/{models,authoring}.py`, `.planning/lab/spec.md` §4–§6, `.planning/infra/spec.md`, `.planning/lab-extensions/spec.md` (EXT ids), `.planning/infra-extensions/spec.md` (INF ids). Storyboard: `narrative.md`.
 
 ## 1. Summary & Goals
 
@@ -41,14 +41,15 @@ Library choice (decisions.md: "DeepEval allowed in lesson 4 for the CI regressio
 | Columns | `id`, `text` (article), `machine_summaries` (16), `human_summaries` (11), `relevance`, `coherence`, `fluency`, `consistency` (per machine summary: mean of 3 expert ratings, 1–5) |
 | Subset string | `"83 articles with both a clearly consistent and a clearly inconsistent machine summary"` |
 | Sample size | **n = 83 articles** (all eligible; `stratify=False`), i.e. **166 labeled summaries** for calibration and 83 generated summaries per system-under-test run |
-| Redistributable | `True` (MIT), fixtures ≤ 5 articles + `ATTRIBUTION.md` naming SummEval and CNN/DailyMail (see Q3) |
+| Redistributable | `True` (MIT), fixtures and cassettes ≤ 5 articles + `ATTRIBUTION.md` naming SummEval and CNN/DailyMail (decisions: cassettes may include SummEval text) |
 
 Measured on the pinned file (1,600 machine summaries): expert mean consistency is exactly 5.0 for 81.6%, ≥ 4.5 for 86.7%, and ≤ 3.0 for 9.6% (154 summaries). 83 of the 100 articles have at least one summary ≤ 3.0, and all 100 have at least one at 5.0. Articles average 359 words (~480 tokens); machine summaries ~86 tokens.
 
 **Human label rule** (fixed a priori, pure in `dataset.py`):
 - *faithful* = expert mean consistency **== 5.0** (all three experts gave 5).
 - *unfaithful* = expert mean consistency **≤ 3.0**.
-- Ambiguous summaries in between are excluded.
+- Ambiguous summaries in between are excluded (8.7% of all machine summaries).
+- Accepted in decisions and **disclosed** in step 2's prose and in `provenance.notes`: the cut separates clear cases, so the calibration numbers describe clear-cut summaries, not borderline ones.
 
 Per article, one faithful and one unfaithful summary are picked with a seeded choice keyed by article id. The pair design makes the calibration set balanced (83/83) and controls for article difficulty.
 
@@ -58,9 +59,9 @@ Scene anchor: `cnn-test-404f859482d47c127868964a9a39d1a7645dd2e9` (Donald Sterli
 
 ## 3. Variants (one per measured step)
 
-Roles: `judge` → alias `judge` (`gpt-6-luna`). `generator` → alias `chat-small` (`deepseek-v4.1-flash`). `temperature=0` for both. Reasoning off at alias level (CR-L2 shared with lesson 1). Judge outputs use `response_format` strict JSON Schema (`gpt-6-luna` lists `tools.strict: true`).
+Roles: `judge` → alias `judge` (`gpt-6-luna`). `generator` → alias `chat-small` (`deepseek-v4.1-flash`). `temperature=0` for both, including the A/A rerun (decisions). Reasoning is off per gateway deployment (INF-1), and `lab doctor` asserts zero reasoning tokens on both aliases (EXT-1). Judge outputs use `response_format` strict JSON Schema (`gpt-6-luna` lists `tools.strict: true`).
 
-The DeepEval model adapter `GatewayDeepEvalModel(DeepEvalBaseLLM)` implements `generate`/`a_generate(prompt, schema)` over `ctx.chat_model("judge")` with `with_structured_output(schema, method="json_schema")`. Every DeepEval call therefore goes through the metered gateway: it is costed, traced and replayable. DeepEval runs with `eval_mode="llm"` (never the hosted "Jev"/System One modes), `DEEPEVAL_TELEMETRY_OPT_OUT=1`, and no DeepEval cache.
+The DeepEval model adapter `GatewayDeepEvalModel(DeepEvalBaseLLM)` implements `generate`/`a_generate(prompt, schema)` over `ctx.chat_model("judge")` with `with_structured_output(schema, method="json_schema")`. Every DeepEval call therefore goes through the metered gateway: it is costed, traced and replayable. DeepEval runs with `eval_mode="llm"` (never the hosted "Jev"/System One modes), `DEEPEVAL_TELEMETRY_OPT_OUT=1`, and no DeepEval cache. The adapter reports no logprobs, so G-Eval uses its raw integer score without logprob weighting (decisions). The step 4 prose says so.
 
 | # | Variant id | Ver | What it does | Calls / sample |
 |---|---|---|---|---|
@@ -120,7 +121,7 @@ C1, C4 and C5 are the lesson's hypotheses. If any fails, export blocks (E6), and
 
 ## 6. Cost estimate
 
-Prices (OpenCode, `GET /zen/v1/models` + Zen docs, 2026-11-30, USD per 1M tokens): `gpt-6-luna` input 0.10, cached 0.01, output 0.50 (≤ 272K context). `deepseek-v4.1-flash` 0.12 / 0.0024 / 0.48 (60% promo; list 0.30 / 1.20).
+Prices (OpenCode Go list prices, `GET https://opencode.ai/inference/go/v1/models`, 2026-11-30, `pricing.toml` version `2026-11-30-go`, USD per 1M tokens): `gpt-6-luna` input 0.10, cached 0.01, output 0.50 (≤ 272K context). `deepseek-v4.1-flash` 0.15 / 0.003 / 0.60. Costs are at list price (decisions: "Cost metric"); runs avoid Go's 2× windows (weekdays 01–04 and 06–10 UTC).
 
 Token assumptions: article ~480 tokens, SummEval summary ~86, generated summary ~90 (v1) or ~130 (v2), judge templates 80–500 tokens. DeepEval faithfulness template sizes are estimated from its default templates and must be checked with a 1-sample live run (todo).
 
@@ -129,16 +130,16 @@ Token assumptions: article ~480 tokens, SummEval summary ~86, generated summary 
 | `judge_naive` | 166 | 108 k | 2 k | 0.012 |
 | `judge_faithfulness` | ~498 | 372 k | 103 k | 0.089 |
 | `judge_rubric` | 166 | 158 k | 20 k | 0.026 |
-| `sut_v1` | 83 + 83 | 45 k gen + 83 k judge | 7.5 k + 10 k | 0.022 |
-| `sut_v2` | 83 + 83 | 45 k + 86 k | 10.8 k + 10 k | 0.024 |
-| `sut_v1_rerun` | 83 + 83 | 45 k + 83 k | 7.5 k + 10 k | 0.022 |
-| **Total** | ~1,245 | ~1.03 M | ~0.18 M | **≈ $0.20** |
+| `sut_v1` | 83 + 83 | 45 k gen + 83 k judge | 7.5 k + 10 k | 0.024 |
+| `sut_v2` | 83 + 83 | 45 k + 86 k | 10.8 k + 10 k | 0.027 |
+| `sut_v1_rerun` | 83 + 83 | 45 k + 83 k | 7.5 k + 10 k | 0.024 |
+| **Total** | ~1,245 | ~1.03 M | ~0.18 M | **≈ $0.21** |
 
-**With the 1.5× safety factor: ≈ $0.29 < $0.50.** Judge calls are about 75% of the spend: they are measurement overhead (lab §5.2), counted in the budget and shown in the `judge_cost_per_1k_usd` chip. At DeepSeek list price the total rises by ~$0.03. If `gpt-6-luna` cannot run with reasoning off, each judge call may add ~200 output tokens, roughly +$0.08. That still fits, but the estimate must be redone.
+**With the 1.5× safety factor: ≈ $0.31 < $0.50.** Judge calls are about 75% of the spend: they are measurement overhead (lab §5.2), counted in the budget and shown in the `judge_cost_per_1k_usd` chip. Reasoning is off (`reasoning_effort: none` on every chat deployment, INF-1); if the doctor probe ever finds reasoning tokens on `judge`, the run stops before spending (EXT-1), so the estimate holds.
 
 ## 7. Lesson-specific resources
 
-- `GatewayDeepEvalModel` (lesson-local adapter; promote to `lab/adapters/` if lesson 9 also needs DeepEval, see CR-L5).
+- `GatewayDeepEvalModel` (lesson-local adapter: only this lesson uses DeepEval; lesson 9 uses Ragas).
 - Judge templates: `templates.py` (naive prompt, GEval criteria, steps and rubric). They are versioned by the variant `version`, and `sut_*` params embed `judge_rubric@<version>`.
 - Prompts v1 and v2 for the system under test: `prompts.py`, with a plain-text diff rendered for step 6.
 - Gate fixture for CI: `lab/tests/fixtures/results/evals-llm-judge-ci/gate_verdicts.json`, holding `{variant: {sample_id: verdict_unfaithful}}` for `sut_v1`, `sut_v2` and `sut_v1_rerun` from the published run. It has ids and booleans only (no article text). Written by a helper after the live run.
@@ -150,26 +151,27 @@ Package `lab/src/lab/lessons/evals_llm_judge_ci/`.
 
 - **Layer 1 (pure)**: `dataset.py` (`parse_rows(parquet_table) -> list[ArticleSample]`, `label_of(consistency_mean) -> "faithful" | "unfaithful" | None`, `pick_pair(sample, seed)`); `gate.py` (§3.1); `scoring.py` (`score(sample, output) -> Scores` with counts: `unf_total`, `unf_caught`, `fa_total`, `fa_flagged`, `items`, `faithful`); `metrics.py` (6 custom `MetricSpec`s); `stats.py` (lesson-local κ and agreement; reuses `lab.domain.stats.wilson_interval`); `narrative.py` (`build_lesson`, `CLAIMS`, scenes).
 - **Layer 2**: `variants.py` (6 variants); `deepeval_model.py` (`GatewayDeepEvalModel`); `__init__.py` `LESSON = LessonModule(id="evals-llm-judge-ci", roles=frozenset({"judge", "generator"}), dataset=SOURCE, default_sample=83, sample_seed=20261130, stratify=False, ...)`.
-- **Layer 3**: none new (`HuggingFaceFiles` reads the parquet; `pyarrow` needed, see CR-L4).
+- **Layer 3**: none new (`HuggingFaceFiles` reads the parquet; `pyarrow` comes from EXT-21 core).
 - **Layer 4**: registry entry. CI gate test `lab/tests/lessons/evals_llm_judge_ci/test_regression_gate.py` runs `gate()` on the committed fixture inside `make lab-check` (`.github/workflows/lab.yml`).
 
 ## 9. Change requests
 
 Contract: **none**. Six metrics; all-null step 1 without `measurement` is valid (L22). Negative-valued statistics (κ, signed deltas) are kept out of chips because L17 requires values ≥ 0. No change requested: prose carries them.
 
-Lab framework:
-- **CR-L2** (shared with lesson 1): alias-level `extra` for reasoning off on `judge` and `chat-small`, plus a doctor probe.
-- **CR-L4 `eval` extra**: pin `deepeval==4.3.6` (latest on PyPI, 2026-11-30, Apache-2.0) and `pyarrow` (parquet). The lab spec currently lists `ragas and/or deepeval`.
-- **CR-L5 DeepEval adapter location**: start lesson-local. Promote it to `lab/adapters/deepeval_model.py` if another lesson uses DeepEval.
-- **CR-L6 metric aggregation over items**: no API change. The custom `MetricSpec.aggregate` callables already receive the records. This plan relies on per-sample count scores (`int` values in `Scores`). `Scores` is typed `Mapping[str, float | bool | None]`, and ints fit `float`. Confirm the result store round-trips ints.
-- **CR-L1** (optional): `pinned_sample_ids`. Not needed here (n = all 83).
+Lab framework (ids from `.planning/lab-extensions/spec.md`):
+- **Blocking:** EXT-24 (OpenCode Go session header and quota stop), EXT-1 (reasoning probe; was CR-L2) and EXT-21 (core `pyarrow`; `eval` extra `deepeval==4.3.6`; was CR-L4).
+- **Non-blocking:** EXT-19 (`fmt_diag` for κ, agreement and mean words).
+- **No change:**
+  - CR-L5: the adapter stays lesson-local.
+  - CR-L6: count scores. `ScoreValue = float | bool | None`, so ints are stored as floats. `test_count_scores_round_trip_through_the_result_store` is added in this lesson.
+  - CR-L1: `pinned_sample_ids` is rejected; n = all 83, so the anchor is always sampled.
 
-Infra: none.
+Infra: INF-1 (reasoning off on `judge` and `chat-small`).
 
 ## 10. Files Impacted
 
 - **Create**: `lab/src/lab/lessons/evals_llm_judge_ci/{__init__,dataset,templates,prompts,gate,scoring,stats,metrics,deepeval_model,variants,narrative}.py`; `lab/tests/lessons/evals_llm_judge_ci/{test_dataset,test_gate,test_scoring,test_metrics,test_deepeval_model,test_narrative,test_regression_gate}.py`; `lab/tests/fixtures/datasets/evals-llm-judge-ci/{summeval_5.jsonl,ATTRIBUTION.md}`; `lab/tests/fixtures/cassettes/evals-llm-judge-ci/*`; `lab/tests/fixtures/results/evals-llm-judge-ci/{records/*.jsonl,gate_verdicts.json}`.
-- **Modify**: `lab/src/lab/lessons/__init__.py`, `lab/pyproject.toml` (`eval` extra per CR-L4), `lab/datasets.lock.toml`, `lessons/evals-llm-judge-ci.json` (export only), `lessons/catalog.json` (publish only).
+- **Modify**: `lab/src/lab/lessons/__init__.py`, (`eval` extra comes from EXT-21), `lab/datasets.lock.toml`, `lessons/evals-llm-judge-ci.json` (export only), `lessons/catalog.json` (publish only).
 
 ## 11. Testing & Verification Strategy
 
@@ -177,17 +179,17 @@ Infra: none.
   - Label rule: 5.0 is faithful; 3.0 and 1.0 are unfaithful; 4.67 and 3.33 are excluded.
   - Pairing is deterministic per seed and article id.
   - Gate, on hand-built pairs: a 10-point drop with b = 9, c = 1 fails. A 3-point drop passes (below tolerance). A 10-point drop with b = 6, c = 4 passes (not significant). Identical verdicts pass with p = 1. None verdicts are dropped and counted.
-  - Aggregates: catch rate excludes None verdicts; judge cost per 1k divides by items, not samples.
+  - Aggregates: catch rate excludes None verdicts; judge cost per 1k divides by items, not samples; count scores round-trip through the result store as floats.
   - Each claim is true on the recorded fixture and false on a tampered copy.
 - **Adapter**: `GatewayDeepEvalModel` on `FakeGateway` returns schema instances for each DeepEval template call. A run with a socket guard proves no network call leaves outside the gateway, so DeepEval never calls OpenAI or Jev directly.
 - **Narrative**: `build_lesson(recorded results)` validates (L4/L5/L15/L21/L22), E7 clean, and every payload comes from records or dataset rows.
 - **CI gate**: `test_regression_gate.py` asserts that `sut_v2` fails and `sut_v1_rerun` passes on `gate_verdicts.json`. This is the lesson's "regression in CI", running in the existing lab workflow.
 - **Live (manual)**: `lab doctor`, then a 1-article live run of `judge_faithfulness` to confirm the call count and template token sizes, then `lab estimate` ≤ $0.33, the full run, `lab report`, and `lab export`.
 
-## 12. Open Questions
+## 12. Resolved questions (wave 2 review)
 
-1. **Q1 Judge reasoning setting**: `gpt-6-luna` with `reasoning_effort: "none"` through OpenCode's chat-completions translation (its recommended API is Responses). Verify with the doctor probe; if "none" is rejected, use "low" and re-estimate.
-2. **Q2 Binarization**: the a priori rule (5.0 faithful, ≤ 3.0 unfaithful) excludes 8.7% ambiguous summaries. Alternative: ≥ 4.5 faithful. Keep the stricter rule unless the reviewer objects.
-3. **Q3 Article text in committed cassettes**: SummEval is MIT and CNN/DM's card says Apache-2.0, but the news text itself belongs to the publishers. Commit ≤ 5 articles in cassettes with attribution (current plan), or keep cassettes local and run CI replay on synthetic articles?
-4. **Q4 A/A at temperature 0** may produce near-identical outputs, so the A/A test mainly measures provider and judge nondeterminism. Keep it, or run the system under test at `temperature=0.7` for both arms (more realistic for summarization, adds variance)? Plan: keep 0 and say what the A/A measures.
-5. **Q5 GEval scoring**: DeepEval's GEval weights scores by token logprobs when the model exposes them. Through LiteLLM → OpenCode they may be absent, giving a raw integer score. Record which mode ran in diagnostics.
+1. **Q1 Judge reasoning:** decisions plus INF-1/EXT-1. Reasoning is switched off per gateway deployment (the parameter is found in infra pre-flight P1), and `lab doctor` asserts zero reasoning tokens before any spend.
+2. **Q2 Binarization:** decisions. Keep 5.0 vs ≤ 3.0 and disclose it.
+3. **Q3 Article text in cassettes:** decisions. Allowed (MIT, mteb/summeval), ≤ 5 articles with attribution.
+4. **Q4 A/A temperature:** decisions. Rerun at temperature 0; the prose says the A/A measures provider and judge nondeterminism.
+5. **Q5 GEval logprobs:** decisions. No logprob weighting; raw integer score, recorded in diagnostics and stated in step 4.

@@ -1,5 +1,5 @@
 ---
-state: draft
+state: confirmed
 complexity: medium
 ticket: N/A
 branch: main
@@ -8,11 +8,11 @@ lesson_id: chunking-ocr-ingestion
 
 # Specification: Lesson `chunking-ocr-ingestion` — Chunking and document ingestion with OCR
 
-Inputs: `AGENTS.md`, `~/.claude/skills/shared/constitution.md`, `.planning/decisions.md` (binding: `embed = bge-m3`, 1024 dims; US$ 0.50 per lesson), `.planning/lesson-contract/spec.md` + `contract/src/lesson_contract/`, `.planning/lab/spec.md`, `.planning/infra/spec.md`.
+Inputs: `AGENTS.md`, `~/.claude/skills/shared/constitution.md`, `.planning/decisions.md` (binding: `embed` = `qwen3-embedding-8b`, 1024 dims, on OpenCode Go; US$ 0.50 per lesson; Docling profile `ocr`; more scanned pages for this lesson), `.planning/lesson-contract/spec.md` + `contract/src/lesson_contract/`, `.planning/lab/spec.md`, `.planning/infra/spec.md`, `.planning/lab-extensions/spec.md` (EXT ids), `.planning/infra-extensions/spec.md` (INF ids).
 
 ## 1. Summary & Goals
 
-**Problem.** A maintenance team needs to search a set of US Air Force technical orders: long PDF manuals (fuel servicing procedures, checklists, safety guidance) where a quarter of the pages carry almost no extractable text: diagrams, scanned inserts, tables saved as images. Each page also repeats running headers, and procedures are numbered step lists that a naive splitter cuts in half. The lesson measures how **ingestion choices** (text extraction, OCR policy, chunking strategy, chunk size) change **retrieval recall** and **ingestion cost**, with the retriever held fixed (bge-m3 + pgvector, top-k).
+**Problem.** A maintenance team needs to search a set of US Air Force technical orders: long PDF manuals (fuel servicing procedures, checklists, safety guidance) where a quarter of the pages carry almost no extractable text: diagrams, scanned inserts, tables saved as images. Each page also repeats running headers, and procedures are numbered step lists that a naive splitter cuts in half. The lesson measures how **ingestion choices** (text extraction, OCR policy, chunking strategy, chunk size) change **retrieval recall** and **ingestion cost**, with the retriever held fixed (qwen3-embedding-8b + pgvector, top-k).
 
 Steps:
 1. text layer + fixed 400-token windows (problem),
@@ -48,7 +48,7 @@ Why this dataset: real PDFs (not only page renders), human-verified page-level r
 
 ### 2.1 Subset (deterministic, no random sampling)
 
-Nine documents, chosen because they are dense in single-document queries and small enough to OCR on CPU:
+**Base set.** Nine documents, chosen because they are dense in single-document queries and small enough to OCR on CPU:
 
 | doc_id | pages | sha256 (pdf) |
 |---|---|---|
@@ -68,21 +68,31 @@ Measured on the pinned files (2026-11-30, pypdf text layer, whitespace-normalise
 - **123 of 492 pages** (25%) have fewer than 200 characters in the text layer.
 - **19 of the 267** distinct relevant pages have fewer than 200 characters; 15 queries have at least one such page; 1 query has only such pages. (OCR is expected to move gold-page coverage clearly and recall modestly; the narrative reports whatever is measured.)
 
-`DatasetInfo(name="ViDoRe V3: Industrial reports", url=…, license="CC-BY-4.0", revision="e26c8647…", subset="9 of 27 technical orders (492 pages); 108 English queries whose relevant pages are all in those documents", redistributable=True)`.
+**Scanned-page extension (decisions, wave 2).** The base set has only 19 low-text relevant pages, so OCR's effect on recall would be hard to see. A pure, deterministic rule adds documents:
+1. Rank the other 18 documents by the number of low-text (< 200 text-layer characters) pages that are relevant to an English query whose relevant pages all lie inside the base set plus that document. Break ties by fewer pages, then by `doc_id`.
+2. Add documents in that order while the total stays ≤ 900 pages and at least 1 low-text relevant page is gained.
+3. The rule runs once at `lab datasets lock` time. The resulting `doc_id` list, page total, eligible query count and low-text counts are written into §2.1 and pinned as a constant in `dataset.py`. A test re-derives the list from the pinned parquet files and asserts that it equals the constant.
 
-Loader (`dataset.py`): pure parsing of queries/qrels/corpus-columns into `ManualQuery(id=str(query_id), stratum="", query, query_types, gold_pages: frozenset[PageRef])`, `PageRef(doc_id, page)` (0-based). Eligibility filter is a pure function of the subset list. The corpus shards are read with column projection (`corpus_id, doc_id, page_number_in_doc`) only to map `corpus_id → PageRef`; the mapping is cached as an artifact (open question Q2 on avoiding the 2.05 GB shard download).
+CPU time grows (≈ 1–4 s per OCR'd page). Embedding cost stays ≈ $0.05 at 900 pages. If the measured gain is still small, the prose says so (decisions). `default_sample` is the whole eligible set after the extension (108 on the base set), with `stratify=False`.
+
+`DatasetInfo(name="ViDoRe V3: Industrial reports", url=…, license="CC-BY-4.0", revision="e26c8647…", subset="<n> of 27 technical orders (<pages> pages); <q> English queries whose relevant pages are all in those documents", redistributable=True)`, with the numbers filled from the lock-time rule.
+
+Loader (`dataset.py`): pure parsing of queries/qrels/corpus-columns into `ManualQuery(id=str(query_id), stratum="", query, query_types, gold_pages: frozenset[PageRef])`, `PageRef(doc_id, page)` (0-based). Eligibility filter is a pure function of the subset list. The corpus shards are read with column projection (`corpus_id, doc_id, page_number_in_doc`) only to map `corpus_id → PageRef`; the mapping is cached as an artifact. The shards are downloaded once (2.05 GB, verified by sha256 and cached by `HuggingFaceFiles`). That costs disk, not money, and avoids an order assumption that would have to be re-verified for each revision.
 
 ## 3. Variants (one per measured step)
 
-Retrieval is identical for every variant: embed the query (`embedder` role → `embed` alias, `bge-m3`), exact cosine search in the variant's own pgvector collection, top 10 chunks (MRR@10), top 5 for recall and context tokens. **No generator, no judge.** What differs is ingestion, done once per variant in a variant-scoped prepare (CR-L1) and cached.
+Retrieval is identical for every variant: embed the query (`embedder` role → `embed` alias, `qwen3-embedding-8b`), exact cosine search in the variant's own pgvector collection, top 10 chunks (MRR@10), top 5 for recall and context tokens. **No generator, no judge.** What differs is ingestion.
+- Conversions (pypdf, OCR, layout) are produced once by `lab convert chunking-ocr-ingestion` while the `ocr` profile is up, and cached by `CachedConverter` (EXT-14).
+- One lesson-level `prepare` then builds all six indexes from the cached conversions, without Docling running.
+- Each variant's output carries its ingestion facts (`IngestFacts`, below), so they reach `build_lesson` through the records.
 
 | Variant id | Step(s) | Text extraction | Chunking |
 |---|---|---|---|
 | `text_layer_fixed` | `text-layer`, `blind-spots` | pypdf text layer, per page | fixed windows of 400 tokens, no overlap, over each document's concatenated pages (windows may span pages) |
-| `ocr_fallback_fixed` | `ocr-fallback` | text layer; pages with < 200 characters re-extracted with OCR (docling-serve, `force_ocr`, single page) | same fixed 400 |
-| `ocr_all_fixed` | `ocr-everything` | every page OCR'd as if scanned (docling-serve `force_ocr`), text layer ignored | same fixed 400 |
+| `ocr_fallback_fixed` | `ocr-fallback` | text layer; pages with < 200 characters re-extracted with OCR (docling-serve, `ConvertOptions(ocr="force", layout=False, page_range=(p, p))`, one conversion per page) | same fixed 400 |
+| `ocr_all_fixed` | `ocr-everything` | every page OCR'd as if scanned (`ConvertOptions(ocr="force", layout=False)`), text layer ignored | same fixed 400 |
 | `recursive_overlap` | `recursive` | same text as `ocr_fallback_fixed` | recursive split on `\n\n` → `\n` → sentence → word, target 400 tokens, 60-token overlap |
-| `layout_sections` | `layout-aware`, `recap` | docling-serve full conversion: layout model (headings, list items, tables, page headers/footers), text from the PDF cells, OCR only on bitmap regions | section chunks: new chunk at each section header; drop page headers/footers; tables serialised as Markdown and kept whole up to 800 tokens (else split by rows, header repeated); chunk text prefixed with its heading path; max 400 tokens |
+| `layout_sections` | `layout-aware`, `recap` | docling-serve full conversion (`ConvertOptions(ocr="auto", layout=True)`): layout model (headings, list items, tables, page headers/footers), text from the PDF cells, OCR only on bitmap regions | section chunks: new chunk at each section header; drop page headers/footers; tables serialised as Markdown and kept whole up to 800 tokens (else split by rows, header repeated); chunk text prefixed with its heading path; max 400 tokens |
 | `layout_large` | `chunk-size` | same as `layout_sections` | same rules, max 1,200 tokens |
 
 Token counts for chunking and the context-tokens metric use `tiktoken` `o200k_base` (one fixed tokenizer for all variants; stated in the metric description). Chunk → page mapping: every chunk carries the set of `PageRef`s its characters came from (character offsets for fixed/recursive; Docling item provenance for layout).
@@ -94,20 +104,20 @@ Variant params (config hash): extractor, `ocr_threshold_chars=200`, OCR preset, 
 | id | label | format / precision / unit | better | description (final) | per-sample / per-variant computation |
 |---|---|---|---|---|---|
 | `recall_at_5` | `Recall@5` | percent / 0 / null | up | "Share of a query's relevant pages (human-verified, capped at 5) that appear among the pages of the top 5 retrieved chunks. Mean over queries." | `|pages(top5) ∩ gold| / min(|gold|, 5)` |
-| `mrr_at_10` | `MRR@10` | decimal / 2 / null | up | "Mean reciprocal rank of the first chunk that comes from a relevant page (0 when none in the top 10)." | `1/rank` |
+| `mrr` | `MRR@10` | decimal / 2 / null | up | "Mean reciprocal rank of the first chunk that comes from a relevant page (0 when none in the top 10)." | `1/rank` |
 | `gold_pages_indexed` | `Relevant pages indexed` | percent / 0 / null | up | "Share of each query's relevant pages that contribute at least 50 characters of text to the index. Text that is never extracted cannot be retrieved." | per query: covered gold pages / gold pages; mean |
 | `context_tokens` | `Context tokens` | integer / 0 / `tokens` | down | "Mean tokens across the top 5 chunks (o200k tokenizer): what a generator would read for each query." | sum of chunk token counts in top 5; mean |
-| `ingest_ms_per_page` | `Ingest time / page` | duration_ms / 0 / null | down | "Wall time to extract text (text layer, OCR or layout analysis) and chunk it, divided by pages. CPU only, one worker; embedding excluded." | from the variant's `PrepareReport` (CR-L1): total extract+chunk ms / 492 |
+| `ingest_ms_per_page` | `Ingest time / page` | duration_ms / 0 / null | down | "Wall time to extract text (text layer, OCR or layout analysis) and chunk it, divided by pages. CPU only, one worker; embedding excluded." | from the variant's `IngestFacts` in each record's output: (sum of `Conversion.elapsed_ms` for the conversions the variant used + chunking ms measured with `pctx.clock`) / pages. Copied into every sample's scores, so the mean is that value |
 
 All five are measured for every step (no nulls), so every adjacent step shows deltas.
 
-**Prepare-report facts used in prose** (CR-L1, interpolated, never typed): `pages_total` (492), `pages_low_text` (< 200 chars), `pages_ocr`, `chunks`, `mean_chunk_tokens`, `cer_ocr_vs_text_layer` (for `ocr_all_fixed`: character error rate of OCR text against the text layer on pages with ≥ 200 text-layer characters, `rapidfuzz` Levenshtein on whitespace-normalised text), `header_chunk_share` (share of fixed-window chunks containing a running page header, measured by a pure detector of lines repeated on ≥ 30% of a document's pages).
+**Ingest facts used in prose** (`IngestFacts` in each variant's output, computed once in `prepare` and read from records in `build_lesson`; interpolated, never typed): `pages_total`, `pages_low_text` (< 200 chars), `pages_ocr`, `chunks`, `mean_chunk_tokens`, `cer_ocr_vs_text_layer` (for `ocr_all_fixed`: character error rate of OCR text against the text layer on pages with ≥ 200 text-layer characters, `rapidfuzz` Levenshtein on whitespace-normalised text), `header_chunk_share` (share of fixed-window chunks containing a running page header, measured by a pure detector of lines repeated on ≥ 30% of a document's pages).
 
 ## 5. Claims (lab E6)
 
 | id | Statement | `holds(results)` |
 |---|---|---|
-| C1 | "The text layer leaves relevant pages unindexed" (steps 1–2) | `text_layer_fixed.gold_pages_indexed < 1.0` and `prep(text_layer_fixed).pages_low_text > 0` |
+| C1 | "The text layer leaves relevant pages unindexed" (steps 1–2) | `text_layer_fixed.gold_pages_indexed < 1.0` and `facts(text_layer_fixed).pages_low_text > 0` (from records) |
 | C2 | "OCR fallback indexes more relevant pages" (step 3) | `ocr_fallback_fixed.gold_pages_indexed > text_layer_fixed.gold_pages_indexed` |
 | C3 | "OCR fallback costs ingestion time" (step 3) | `ocr_fallback_fixed.ingest_ms_per_page > text_layer_fixed.ingest_ms_per_page` |
 | C4 | "OCR on every page is several times slower than fallback" (step 4) | `ocr_all_fixed.ingest_ms_per_page ≥ 3 × ocr_fallback_fixed.ingest_ms_per_page` |
@@ -118,101 +128,95 @@ Recall changes for OCR-everything (step 4), recursive (step 5) and large section
 
 ## 6. Cost estimate
 
-No chat or judge calls. Embeddings only, `bge-m3` at **$0.01 / 1M tokens** (OpenCode, verified 2026-11-30 at https://opencode.ai/docs/zen/).
+No chat or judge calls. Embeddings only, `qwen3-embedding-8b` at **$0.01 / 1M tokens** (OpenCode Go list price, `GET https://opencode.ai/inference/go/v1/models` on 2026-11-30).
 
 | Item | Tokens | USD |
 |---|---|---|
-| Index 6 collections (≈ 492 pages × ≈ 480 tokens of text, + overlap/heading prefixes, ≈ 250–300 k per variant) | ≈ 1.6 M | $0.016 |
-| Query embeddings: 108 × 6 × ≈ 30 | ≈ 20 k | $0.0002 |
+| Index 6 collections (≤ 900 pages after the extension × ≈ 480 tokens of text, + overlap/heading prefixes, ≤ 550 k per variant) | ≤ 3.3 M | ≤ $0.033 |
+| Query embeddings: ≤ 200 × 6 × ≈ 30 | ≤ 36 k | $0.0004 |
 | OCR + layout (docling-serve, CPU) | — | $0 |
-| **Total** | | **≈ $0.02** (≈ $0.03 with the 1.5 safety factor) |
+| **Total** | | **≤ $0.04** (≤ $0.06 with the 1.5 safety factor) |
 
-CPU time (one-time, cached): OCR fallback ≈ 123 pages, OCR-all 492 pages, layout 492 pages. Expect 1–4 s per page for OCR and 0.5–2 s per page for layout on 4 threads → roughly 30–50 minutes total, once. Recorded in the prepare report and in `provenance.notes` (CPU model, threads).
+Index embedding happens in `prepare`, so `prepare_estimate` (EXT-9) shows it in `lab estimate`. The run-time estimate alone covers only the query embeddings.
+
+CPU time (one-time, cached by `lab convert`): OCR on the low-text pages, OCR on every page, and layout on every page. Expect 1–4 s per page for OCR and 0.5–2 s per page for layout on 4 threads. That is roughly 30–50 minutes on the 492-page base set and up to ≈ 90 minutes at 900 pages, once. CPU model and threads are recorded in `provenance.notes`. Timings come from the `lab convert` session, during which `make ocr-up` has stopped Langfuse and TEI (INF-3), so all OCR timings share one machine state.
 
 ## 7. Resources
 
-- **OCR + layout engine: docling-serve, CPU image, in a container** (infra addition I-2). Decision: Docling over Tesseract/docTR/RapidOCR-in-process because (a) it provides both OCR and a layout model (section headers, tables, list items, page headers/footers with page provenance), which the layout-aware step needs; (b) the lab venv stays free of torch/ONNX (lab plan constraint); (c) one HTTP API with `force_ocr`, `do_ocr`, `page_range`, `do_pdf_heading_hierarchy`, `table_mode` covers all variants. OCR preset: **RapidOCR** (ONNX, fastest CPU option among Docling's engines); fallback preset Tesseract if RapidOCR is unavailable in the image (verify the preset ids with the server's presets endpoint in V-step; open question Q3).
+- **OCR + layout engine: docling-serve, CPU image, in a container** (infra INF-3, compose profile `ocr`, approved in decisions). Reasons: Docling over Tesseract/docTR/RapidOCR-in-process because (a) it provides both OCR and a layout model (section headers, tables, list items, page headers/footers with page provenance), which the layout-aware step needs; (b) the lab venv stays free of torch/ONNX (lab plan constraint); (c) one HTTP API with `force_ocr`, `do_ocr`, `page_range`, `do_pdf_heading_hierarchy`, `table_mode` covers all variants. OCR engine: **RapidOCR** (decisions). Pre-flight P4 in `.planning/infra-extensions/todo.md` confirms the engine id and the layout model id from the running server. The converter's `engine` string records both, and provenance shows them (EXT-14).
   - Image: `ghcr.io/docling-project/docling-serve-cpu:v1.40.0` (released 2026-11-26; multi-arch amd64/arm64; ≈ 4.4 GB; MIT). Pin by digest at implementation.
-  - Requests: `POST /v1/convert/file` (or `/v1/convert/source`) with `from_formats=["pdf"]`, `to_formats=["json"]` (layout) or `["text"]` (OCR), `force_ocr`, `page_range=[p+1, p+1]` (1-based) for per-page OCR, `table_mode="fast"`, `do_pdf_heading_hierarchy=true`, `image_export_mode="placeholder"`.
-- **pgvector:** one collection per variant: `lab_chunking_ocr_ingestion_<variant_id>` (`id text` = `<doc_id>:<chunk_no>`, `text`, `pages int[]`/`jsonb`, `tokens int`, `embedding vector(1024)`), exact search (CR-L7). ≤ 2,000 rows each.
+  - Requests (made by `DoclingServeConverter`, EXT-14): `POST /v1/convert/file` with `from_formats=["pdf"]`, `to_formats=["json"]`, `force_ocr`/`do_ocr` from `ConvertOptions.ocr`, `page_range` from `ConvertOptions.page_range` (1-based; dataset pages are 0-based, so page `p` maps to `(p+1, p+1)`), `table_mode="fast"`, `do_pdf_heading_hierarchy=true`, `image_export_mode="placeholder"`.
+- **pgvector:** one collection per variant: `lab_chunking_ocr_ingestion_<variant_id>` (`id text` = `<doc_id>:<chunk_no>`, `text`, `pages int[]`/`jsonb`, `tokens int`, `embedding vector(1024)`), created by `pctx.vector_store(name, 1024, exact=True)` (EXT-13). ≤ 4,000 rows each.
 - **No BM25, no reranker, no LLM.** TEI not needed for this lesson.
-- **Lab dependencies** (extra `ingest`): `pypdf` (pure Python), `rapidfuzz` (CER diagnostic), `tiktoken` (already present). No torch/ONNX.
-- **Artifacts:** per-variant pages text (JSONL), chunks (JSONL with page refs and token counts), Docling JSON per document, prepare report (timings, counts, CER), corpus-id mapping.
+- **Lab dependencies** (EXT-21 extra `docs`): `pypdf` (pure Python), `rapidfuzz` (CER diagnostic), `tiktoken` (already present). No torch/ONNX.
+- **Artifacts:** conversions under `artifacts/conversions/` (EXT-14); chunks (JSONL with page refs and token counts) and `IngestFacts` per variant under the lesson's `prepare_version`; corpus-id mapping.
 
 ## 8. Layered Architecture Plan (Inside-Out)
 
-`P/` = `lab/src/lab/lessons/chunking_ocr_ingestion/`, `R/` = `lab/src/lab/retrieval/` (shared, CR-L5).
+`P/` = `lab/src/lab/lessons/chunking_ocr_ingestion/`, `R/` = `lab/src/lab/retrieval/` (shared, EXT-18).
 
 - **Layer 1: Derivers (pure)**
   - `R/chunking.py`: `fixed_windows(doc_pages, max_tokens, overlap, count) -> list[Chunk]`; `recursive_split(doc_pages, max_tokens, overlap, separators, count) -> list[Chunk]`; `section_chunks(items, max_tokens, table_max, heading_prefix, count) -> list[Chunk]`. `Chunk(id, text, pages: frozenset[PageRef], tokens)`. `count` is an injected token counter (tiktoken in prod, `len(split())` in tests).
   - `P/docling_model.py`: minimal frozen Pydantic view of the DoclingDocument JSON (items with `label`, `text`, `level`, `prov[].page_no`, tables as cell grid) + `to_items(doc) -> list[LayoutItem]` (reading order, drop `page_header`/`page_footer`).
   - `P/pages.py`: `needs_ocr(text, min_chars=200) -> bool`; `normalise(text)`; `running_headers(doc_pages, min_share=0.3) -> set[str]`; `cer(ocr, reference) -> float`.
   - `P/dataset.py` (parsing): `eligible_queries(queries, qrels, mapping, docs) -> list[ManualQuery]`.
-  - `P/scoring.py`: `score(sample, output) -> {recall_at_5, mrr_at_10, gold_pages_indexed, context_tokens}` (gold coverage computed from the chunk index summary passed in resources, stored in output).
-  - `P/metrics.py`: `METRICS` incl. `prepare_metric("ingest_ms_per_page")` (CR-L1).
+  - `P/scoring.py`: `score(sample, output) -> {recall_at_5, mrr, gold_pages_indexed, context_tokens, ingest_ms_per_page}` (gold coverage computed from the chunk index summary passed in resources, stored in output; `ingest_ms_per_page` and the numeric `IngestFacts` fields (`pages_total`, `pages_low_text`, `pages_ocr`, `chunks`, `mean_chunk_tokens`, `cer_ocr_vs_text_layer`, `header_chunk_share`, `docs`) copied from `output.facts`, constant per variant, so prose reads them with `fmt_diag` (EXT-19)).
+  - `P/metrics.py`: `METRICS`, all `mean_score` over scores (no prepare channel).
   - `P/scenes.py`, `P/narrative.py` (`build_lesson`, `CLAIMS`).
 - **Layer 2: Orchestration**
-  - `P/ingest.py`: `prepare_variant(pctx, variant) -> (IndexHandle, PrepareReport)`: extract (pypdf / OCR fallback / OCR all / Docling layout) → chunk → embed (batches of 64) → upsert; times extract+chunk with the framework clock; cached by `(variant params, dataset revision, docling image tag)`.
-  - `P/variants.py`: 6 variants; `run(sample, ctx, resources)` = embed query → search top 10 in the variant's collection → `IngestOutput(chunk_ids, pages_top5, tokens_top5, rank_first_gold)`.
+  - `P/documents.py`: `documents(fetcher) -> list[DocumentRef]` (EXT-14): every subset PDF with three option sets (text layer through `PypdfTextExtractor`, OCR-all, layout), plus one single-page OCR ref per low-text page, found by running pypdf in-process. Independent of the selection.
+  - `P/ingest.py`: `prepare(pctx, samples) -> IngestResources`. For each of the six variant configs it reads the cached conversions (`pctx.converter`), chunks them (timed with `pctx.clock`, EXT-8), embeds in batches of 64 and upserts into its collection, then computes that variant's `IngestFacts`. Everything is derived from the subset, never from `samples`.
+  - `P/variants.py`: 6 variants; `run(sample, ctx, resources)` = embed query → search top 10 in the variant's collection → `IngestOutput(chunk_ids, pages_top5, tokens_top5, rank_first_gold, facts: IngestFacts, engines: list[str])`.
   - `P/__init__.py`: `LESSON = LessonModule(id="chunking-ocr-ingestion", roles={"embedder"}, dataset=SOURCE, default_sample=108, sample_seed=20261130, stratify=False, …)`.
 - **Layer 3: Adapters**
-  - New port `DocumentConverter` + `DoclingServeConverter` (httpx; `DOCLING_URL`) + `FakeConverter` (CR-L6). `PdfTextExtractor` (pypdf) adapter. Existing: `PgVectorStore`, `GatewayEmbedder`, `HuggingFaceFiles`.
-- **Layer 4:** registry entry; `lab prepare chunking-ocr-ingestion` (CR-L10) to run ingestion while the OCR container is up.
+  - Framework-owned (EXT-14): the `DocumentConverter` port, `DoclingServeConverter` (`DOCLING_URL`), `PypdfTextExtractor`, `FakeConverter`, `CachedConverter`. Existing: `PgVectorStore`, `GatewayEmbedder`, `HuggingFaceFiles`.
+- **Layer 4:** registry entry. Live procedure: `make ocr-up` → `lab convert chunking-ocr-ingestion` → `make ocr-down` → `lab run chunking-ocr-ingestion`.
 
 ## 9. Files Impacted
 
-- **Create:** `lab/src/lab/lessons/chunking_ocr_ingestion/{__init__,dataset,docling_model,pages,ingest,variants,scoring,metrics,scenes,narrative}.py`; `lab/src/lab/retrieval/chunking.py` (CR-L5); `lab/src/lab/adapters/docling.py`, `lab/src/lab/adapters/pdf_text.py` (CR-L6); tests under `lab/tests/lessons/chunking_ocr_ingestion/` (`test_chunking.py`, `test_section_chunks.py`, `test_pages.py`, `test_scoring.py`, `test_build_lesson.py`, `test_replay.py`); fixtures `lab/tests/fixtures/datasets/chunking-ocr-ingestion/{AFD-091005-062.pdf, queries.parquet, qrels.parquet, docling/AFD-091005-062.json, ATTRIBUTION.md}`.
-- **Modify:** `lab/src/lab/lessons/__init__.py`; `lab/pyproject.toml` (extra `ingest` = `pypdf`, `rapidfuzz`); `lab/datasets.lock.toml`; `.env.example` (`DOCLING_URL`, owned by infra); `lessons/chunking-ocr-ingestion.json` via export only.
-- **Infra (request, I-2):** see §11.
+- **Create:** `lab/src/lab/lessons/chunking_ocr_ingestion/{__init__,dataset,documents,docling_model,pages,ingest,variants,scoring,metrics,scenes,narrative}.py`; (`lab/src/lab/retrieval/chunking.py` comes from EXT-18; converter adapters from EXT-14); tests under `lab/tests/lessons/chunking_ocr_ingestion/` (`test_chunking.py`, `test_section_chunks.py`, `test_pages.py`, `test_scoring.py`, `test_build_lesson.py`, `test_replay.py`); fixtures `lab/tests/fixtures/datasets/chunking-ocr-ingestion/{AFD-091005-062.pdf, queries.parquet, qrels.parquet, docling/AFD-091005-062.json, ATTRIBUTION.md}`.
+- **Modify:** `lab/src/lab/lessons/__init__.py`; `lab/datasets.lock.toml`; `lessons/chunking-ocr-ingestion.json` via export only. (`pypdf` and `rapidfuzz` come with EXT-21 `docs`; `DOCLING_URL` with INF-3.)
+- **Infra:** INF-3 (owned by `.planning/infra-extensions/`).
 
 ## 10. Testing & Verification Strategy
 
 - **Unit (Layer 1):** `test_fixed_windows_cover_every_token_exactly_once_without_overlap`; `test_a_window_spanning_two_pages_maps_to_both_pages`; `test_recursive_split_prefers_paragraph_breaks_over_mid_sentence_cuts`; `test_overlap_repeats_the_tail_of_the_previous_chunk`; `test_section_chunks_start_at_headings_and_carry_the_heading_path`; `test_tables_stay_whole_until_the_limit_then_split_by_rows_with_header`; `test_running_headers_are_detected_when_repeated_on_a_third_of_pages`; `test_page_needs_ocr_below_200_characters`; `test_cer_is_zero_for_identical_text`; `test_recall_counts_a_relevant_page_once_even_if_several_chunks_hit_it`; `test_eligible_queries_require_all_relevant_pages_in_the_subset` (real qrels rows).
-- **Adapter:** `DoclingServeConverter` against recorded docling-serve JSON responses (`respx`), including timeout and 5xx handling; Docling JSON fixture for `AFD-091005-062` parsed into `LayoutItem`s.
-- **Lesson:** `build_lesson` on recorded results + recorded prepare reports validates; claims hold on the fixture; offline replay with cassettes for query embeddings.
+- **Adapter (framework, EXT-14 tests):** `DoclingServeConverter` against recorded docling-serve responses. **Lesson:** the Docling JSON fixture for `AFD-091005-062` is parsed into `LayoutItem`s; `test_documents_do_not_depend_on_the_selection`; `test_subset_extension_rule_reproduces_the_pinned_document_list`.
+- **Lesson:** `build_lesson` on recorded results (records carry `IngestFacts`) validates; claims hold on the fixture; offline replay with cassettes for query embeddings.
 - **Manual:** compare `page_number_in_doc` (0-based) with pypdf page indices on 3 documents (text similarity between dataset `markdown` and pypdf text of the same page) before the full run.
 
 ## 11. Change Requests
 
-**Lab framework** (shared numbering across lesson plans):
-- **CR-L1 Variant-scoped prepare with a measured report:** `Variant.prepare(pctx, samples) -> (R, PrepareReport)` (or `LessonModule.prepare_variant`), cached per variant config; `PrepareReport{metrics: dict[str, float], facts: dict[str, JSON], wall_ms, calls}` stored in the run cache, exposed to aggregators (`AggregationContext.prepare_report`) and to `build_lesson` (`VariantResult.prepare`). Prepare spend counts in the budget, not in step cost. Needed for `ingest_ms_per_page` and prose facts. Workaround: lesson-level `prepare` builds all indexes and writes a JSON report that a lesson-local aggregator reads from the artifact cache (couples aggregators to the cache layout).
-- **CR-L5 Shared retrieval derivers** (`lab/src/lab/retrieval/chunking.py`).
-- **CR-L6 `DocumentConverter` port** + `DoclingServeConverter`, `FakeConverter`, `PdfTextExtractor`; `lab doctor` check `docling.health` (`skipped` when `DOCLING_URL` unset).
-- **CR-L7 Exact vector search** (`index="exact"`).
-- **CR-L10 `lab prepare <lesson>`** subcommand: run ingestion only (so the OCR container can be started, used and stopped before `lab run`).
-- **CR-L12 Non-gateway models in provenance:** `LessonModule.static_models` (e.g. `ModelRef(role="ocr", name="docling-serve 1.40.0 / RapidOCR")`, `ModelRef(role="layout", name="docling-serve 1.40.0 / <layout model id>")`), version read from the server at prepare time and recorded in the manifest.
+**Lab framework** (ids from `.planning/lab-extensions/spec.md`):
+- **Blocking:**
+  - EXT-24 (OpenCode Go session header and quota stop; every live lesson);
+  - EXT-1 (reasoning probe; no chat here, but `lab doctor` runs it);
+  - EXT-8 (`pctx.clock`, `pctx.files`);
+  - EXT-13 (exact search, was CR-L7);
+  - EXT-14 (converter port, conversion cache, `lab convert`, converter engines in provenance, `page_range`; was CR-L6, CR-L10, CR-L12).
+- **Non-blocking:** EXT-9 (prepare estimate), EXT-18 (`chunking.py`, was CR-L5), EXT-19 (`fmt_diag`), EXT-21 `docs`.
+- **Rejected:** CR-L1 variant-scoped prepare and `PrepareReport`. Ingest facts travel in variant outputs (lab-extensions §2.1).
 
 **Contract:** CR-C1 (documentation only): `ModelRef.name` for components not served by the LiteLLM gateway (OCR engine, layout model) is the pinned engine/model identifier with version. No schema change.
 
-**Infra I-2 (new service, opt-in profile):**
-```yaml
-docling:
-  image: ghcr.io/docling-project/docling-serve-cpu:v1.40.0   # pin digest
-  profiles: ["ocr"]
-  ports: ["127.0.0.1:5001:5001"]
-  environment:
-    DOCLING_NUM_THREADS: "4"
-    UVICORN_WORKERS: "1"
-    DOCLING_SERVE_MAX_SYNC_WAIT: "600"
-    DOCLING_SERVE_ENABLE_UI: "false"
-  deploy: { resources: { limits: { memory: 4g } } }
-  healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:5001/health"], interval: 15s, start_period: 120s }
-```
-Makefile: `ocr-up` (`$(COMPOSE) --profile ocr up -d docling`), `ocr-down`. `.env.example`: `DOCLING_URL=http://localhost:5001`. Smoke: `docling.health` only when the profile is running. Memory: +4 GB ceiling while active; with the full stack this needs Docker Desktop ≥ 14 GiB, or ingest with Langfuse stopped (ingestion makes no LLM calls). Not deployed to the VPS (lab runs on the laptop, decisions.md). Also used by `capstone-document-qa`.
+**Infra:** INF-3 in `.planning/infra-extensions/spec.md`.
+- Service `docling` (`docling-serve-cpu:v1.40.0`, pinned by digest), profile `ocr`, port 5001, 4 GB limit, `DOCLING_URL`.
+- `make ocr-up` stops the Langfuse stack and `tei-rerank` first, and `make ocr-down` restores them (decisions). Docker Desktop needs ≥ 10 GiB (decisions, user action).
+- Not deployed to the VPS. Also used by `capstone-document-qa`.
 
-## 12. Open Questions
+## 12. Resolved questions (wave 2 review)
 
-- **Q1** docling-serve as an opt-in compose service (profile `ocr`, 4 GB): approve? Alternative: Tesseract CLI container (≈ 100 MB) with no layout model, which would turn step 6 into heuristic heading detection from font sizes.
-- **Q2** The page mapping lives in the 2.05 GB corpus shards (images). Options: download once and project 3 columns (default), or verify once that `corpus_id` order equals `documents_metadata` order × page and derive the mapping from page counts (no shard download; must be re-verified per revision).
-- **Q3** OCR preset id (RapidOCR vs Tesseract) and Docling's layout model id in v1.40.0, to confirm from the running server.
-- **Q4** Docker Desktop memory: raise to 14 GiB, or stop Langfuse during `lab prepare`?
-- **Q5** Recall effect of OCR may be small here (19 of 267 relevant pages are low-text). Accept an honest "small recall gain, large coverage gain" story, or add documents with more image-only relevant pages (raises CPU time, not cost)?
+- **Q1 docling-serve:** approved by decisions (profile `ocr`, RapidOCR).
+- **Q2 page mapping:** download the shards once and project 3 columns (§2).
+- **Q3 engine ids:** confirmed from the running server in infra pre-flight P4 and recorded in the converter's `engine` string.
+- **Q4 Docker memory:** decisions. Docker Desktop ≥ 10 GiB; `ocr-up` stops Langfuse and TEI; only `lab convert` runs while it is up.
+- **Q5 small OCR effect:** decisions. Extend the subset with scanned pages (§2.1 rule); if the gain is still small, the prose says so.
 
 ## 13. Decisions Taken
 
 1. ViDoRe v3 Industrial (US Air Force technical orders), not DocVQA (unclear licence) and not the benchmark's provided per-page `markdown` (it would bypass the ingestion being taught).
 2. Page-level relevance as the common currency across chunking strategies.
-3. Retriever held fixed (bge-m3, exact cosine, top-k); no LLM in this lesson.
-4. OCR via docling-serve CPU container, opt-in profile; RapidOCR preset.
+3. Retriever held fixed (qwen3-embedding-8b, exact cosine, top-k); no LLM in this lesson.
+4. OCR via docling-serve CPU container, opt-in profile; RapidOCR; conversions cached and produced by `lab convert` outside `lab run`.
 5. Simulated "scanned archive" (force OCR on every page) as the tradeoff step: measures OCR's time cost and its text error rate against the born-digital text layer on the same pages.
-6. Whole eligible query set (108) instead of a sample.
+6. Whole eligible query set instead of a sample.

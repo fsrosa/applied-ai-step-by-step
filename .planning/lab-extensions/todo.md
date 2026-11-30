@@ -1,0 +1,22 @@
+# Todo: Lab framework extensions for lessons 1–9
+
+Order follows the lessons, so each lesson's blocking extensions land before it starts. Every item is test-first.
+
+## Preparation
+- [ ] Re-read `lab/src/lab/lesson_api.py`, `orchestration/context.py` and `orchestration/runner.py`; confirm the line references in spec §3 still hold.
+- [x] Pre-flight (infra INF-1): `reasoning_effort: none` gives 0 reasoning tokens on `deepseek-v4.1-flash`, `glm-5.3-flash`, `kimi-k3.1-pro` and `gpt-6-luna` through OpenCode Go (decisions, verified live 2026-11-30).
+- [ ] Pre-flight (INF-10): the reasoning-off parameter for `google/gemini-3.1-flash-lite` on OpenRouter.
+- [ ] Pre-flight (EXT-24): record Go's usage-limit 429 body and the `/v1/usage` response as fixtures.
+- [ ] Pre-flight: confirm LiteLLM v1.111.1 reads `cache`, `disable_fallbacks`, `guardrails` and `metadata` from top-level body keys and not from `extra_body` (EXT-2).
+
+## Implementation Steps (Inside-Out)
+- [ ] 1. Wave A (lessons 1–2): EXT-24 Go session header, quota stop and surcharge windows (first: no live call works without it); EXT-1 reasoning probe and alias fields; EXT-21 core `pyarrow` and the Ragas pin in `eval`; EXT-13 exact search; EXT-11 `ctx.stage` and `stage_latency_p`; EXT-12 `ctx.unmeasured`; EXT-8 `PrepareContext` additions (`files` first, then `clock`, `reranker`, `postgres_url`); EXT-9 prepare estimate; EXT-18 retrieval derivers and `keyword_index(k1, b, tokenizer)`; EXT-19 prose helpers; EXT-22 only if the pinned Ragas metric needs embeddings.
+- [ ] 2. Wave B (lessons 3–5): EXT-14 converter port, `CachedConverter`, `lab convert`, `docling.health`; EXT-21 `docs` and `deepeval==4.3.6` in `eval`; EXT-15 tracing policy; EXT-16 enrichment, `TraceReader`, E13, `lab enrich`; EXT-17 `PromptRegistry`.
+- [ ] 3. Wave C (lessons 6–7): EXT-7 lifespan; EXT-10 cached estimates; EXT-6 slices; EXT-21 `agents`; EXT-20 source digests.
+- [ ] 4. Wave D (lessons 8–9): EXT-2 proxy params; EXT-3 gateway expectations; EXT-4 `try_chat`; EXT-5 composite datasets, strata, per-stratum sizes, polite `HttpFiles`; EXT-23 only if lesson 8 V4 fails.
+- [ ] 5. Update `lab/README.md`: the prepare selection rule, the `lab convert` and ocr workflow, `lab enrich`, gateway expectations.
+
+## Verification & Polish
+- [ ] `make lab-check` green; the demo lesson's fake run, replay and export are unchanged.
+- [ ] Verify all scenarios in scenarios.md.
+- [ ] Run /review-wap.

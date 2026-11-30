@@ -1,6 +1,6 @@
 # Narrative & Storyboard: `chunking-ocr-ingestion`
 
-Source of truth for `lab/src/lab/lessons/chunking_ocr_ingestion/narrative.py` and `scenes.py`. Numbers are interpolated, never typed: `{variant.metric}` via `lab.authoring.fmt`; `{prep:variant.fact}` from the variant's prepare report (CR-L1), formatted with the matching `MetricDef` or as an integer with thousands separators; `{example.*}` from a seeded selector over cached records. Hypotheses are for review only.
+Source of truth for `lab/src/lab/lessons/chunking_ocr_ingestion/narrative.py` and `scenes.py`. Numbers are interpolated, never typed: `{variant.metric}` via `lab.authoring.fmt_metric(results, variant, metric)`; `{facts:variant.fact}` is an ingestion fact the variant's `prepare` computed and `score` copied into every record (constant per variant), formatted with `lab.authoring.fmt_diag` (EXT-19) as an integer with thousands separators, a percent or a decimal; `{facts.docs}` / `{facts.pages_total}` are the same facts, identical for every variant; `{example.*}` from a seeded selector over cached records. Hypotheses are for review only.
 
 ## Lesson metadata
 
@@ -18,12 +18,12 @@ Source of truth for `lab/src/lab/lessons/chunking_ocr_ingestion/narrative.py` an
 
 | id | kind | label | sublabel (default) | col,row | enters at |
 |---|---|---|---|---|---|
-| `pdfs` | document | Technical orders | `{prep.docs}` PDFs · `{prep.pages_total}` pages | 0,1 | 1 |
+| `pdfs` | document | Technical orders | `{facts.docs}` PDFs · `{facts.pages_total}` pages | 0,1 | 1 |
 | `parser` | processor | Text extraction | (per step) | 1,1 | 1 |
 | `ocr` | ocr | OCR | RapidOCR · CPU | 1,0 | 3 |
 | `chunker` | processor | Chunker | (per step) | 2,1 | 1 |
-| `embedder` | embedder | bge-m3 | 1,024 dims | 3,0 | 1 |
-| `vector` | vector_db | pgvector | `{prep:variant.chunks}` chunks | 4,1 | 1 |
+| `embedder` | embedder | qwen3-embedding-8b | 1,024 dims | 3,0 | 1 |
+| `vector` | vector_db | pgvector | `{facts:variant.chunks}` chunks | 4,1 | 1 |
 | `retriever` | retriever | Top-k search | exact cosine | 5,1 | 1 |
 | `question` | client | Question | maintenance crew | 5,0 | 1 |
 | `qrels` | evaluator | Relevant pages | human-verified | 5,2 | 1 |
@@ -32,7 +32,7 @@ Links: `pdfs-parser`, `parser-ocr` (dashed, arrow both, label "< 200 chars", fro
 Groups: `ingest` "Ingestion (offline)" = {`pdfs`, `parser`, `ocr`*, `chunker`, `embedder`} (*from step 3); `query` "Query time" = {`question`, `retriever`, `qrels`}. `vector` is shared and ungrouped.
 Geometry: all links join adjacent or diagonal-adjacent cells; no link crosses a third entity.
 
-Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→parser` label "`{prep.pages_total}` pages", `parser→chunker`, `chunker→embedder` label "`{prep:v.chunks}` chunks", `embedder→vector`), then the query beats (`question→retriever` request with the example query as payload, `retriever→vector` label "embed + top-5", `vector→retriever` response with the top chunk excerpt as payload, `retriever→qrels` event labelled with the measured hit, e.g. "hit: p. 34" or "miss").
+Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→parser` label "`{facts.pages_total}` pages", `parser→chunker`, `chunker→embedder` label "`{facts:v.chunks}` chunks", `embedder→vector`), then the query beats (`question→retriever` request with the example query as payload, `retriever→vector` label "embed + top-5", `vector→retriever` response with the top chunk excerpt as payload, `retriever→qrels` event labelled with the measured hit, e.g. "hit: p. 34" or "miss").
 
 ---
 
@@ -40,10 +40,10 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
 
 - `short`: "Text layer" · `title`: "Fixed windows over the PDF text layer"
 - `body`:
-  1. "A maintenance crew asks *\"{example.query}\"* across {prep.docs} Air Force technical orders, {prep.pages_total} pages in total. The quickest pipeline reads each PDF's embedded text layer, cuts it into 400-token windows, embeds them with bge-m3 and returns the top 5."
-  2. "Recall@5 against the human-verified relevant pages is **{text_layer_fixed.recall_at_5}**, MRR {text_layer_fixed.mrr_at_10}. Ingestion is cheap at {text_layer_fixed.ingest_ms_per_page} per page, and each query hands {text_layer_fixed.context_tokens} tokens of context to whatever reads it next."
+  1. "A maintenance crew asks *\"{example.query}\"* across {facts.docs} Air Force technical orders, {facts.pages_total} pages in total. The quickest pipeline reads each PDF's embedded text layer, cuts it into 400-token windows, embeds them with qwen3-embedding-8b and returns the top 5."
+  2. "Recall@5 against the human-verified relevant pages is **{text_layer_fixed.recall_at_5}**, MRR {text_layer_fixed.mrr}. Ingestion is cheap at {text_layer_fixed.ingest_ms_per_page} per page, and each query hands {text_layer_fixed.context_tokens} tokens of context to whatever reads it next."
 - `callout` (insight): "The retriever can only find text that ingestion extracted, and only in the pieces ingestion cut. Most retrieval quality is decided before the first embedding call."
-- `changes`: add "pypdf text layer per page" · add "Fixed 400-token windows" · add "bge-m3 + pgvector, top 5"
+- `changes`: add "pypdf text layer per page" · add "Fixed 400-token windows" · add "qwen3-embedding-8b + pgvector, top 5"
 - `code` (python, caption "Fixed windows: simple, fast, structure-blind"):
   ```python
   def fixed_windows(pages: list[PageText], max_tokens: int, count: Counter) -> list[Chunk]:
@@ -66,19 +66,19 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
 
 - `short`: "Blind spots" · `title`: "What the text layer and fixed windows miss"
 - `body`:
-  1. "**{prep:text_layer_fixed.pages_low_text}** of {prep.pages_total} pages have fewer than 200 characters in their text layer: diagrams, scanned inserts, tables stored as images. Only **{text_layer_fixed.gold_pages_indexed}** of the relevant pages contribute any text to the index."
-  2. "The text that is extracted has two more problems. Running headers repeat on every page and end up in {prep:text_layer_fixed.header_chunk_share} of the chunks, and 400-token windows cut numbered procedures mid-step, so one instruction lands in two chunks with no heading to say what it belongs to."
+  1. "**{facts:text_layer_fixed.pages_low_text}** of {facts.pages_total} pages have fewer than 200 characters in their text layer: diagrams, scanned inserts, tables stored as images. Only **{text_layer_fixed.gold_pages_indexed}** of the relevant pages contribute any text to the index."
+  2. "The text that is extracted has two more problems. Running headers repeat on every page and end up in {facts:text_layer_fixed.header_chunk_share} of the chunks, and 400-token windows cut numbered procedures mid-step, so one instruction lands in two chunks with no heading to say what it belongs to."
 - `callout` (warning): "\"Born-digital\" is a per-page property, not a per-document one. Real manuals mix generated text, scanned pages and images of tables in the same file."
 - `changes`: update "Same pipeline, ingestion inspected" · add "Pages under 200 characters flagged"
 - `code` (text, caption "A real window boundary from this run"): two consecutive chunk excerpts from the artifact cache where a numbered step is split (selected by a pure detector: chunk ends inside a line matching `^\d+[.)]` / `^[a-z][.)]`), ≤ 12 lines.
-- Scene: as step 1. `parser.status` warning, badge `{prep:…pages_low_text} pages < 200 chars` (warning). `chunker.status` warning, badge `headers in {prep:…header_chunk_share}` (warning). `qrels` badge `indexed {text_layer_fixed.gold_pages_indexed}` (warning). Query flow uses a real query whose relevant page is low-text: `vector→retriever` response then `retriever→qrels` kind `error`, label "relevant page has no text".
+- Scene: as step 1. `parser.status` warning, badge `{facts:…pages_low_text} pages < 200 chars` (warning). `chunker.status` warning, badge `headers in {facts:…header_chunk_share}` (warning). `qrels` badge `indexed {text_layer_fixed.gold_pages_indexed}` (warning). Query flow uses a real query whose relevant page is low-text: `vector→retriever` response then `retriever→qrels` kind `error`, label "relevant page has no text".
 - Hypothesis: gold pages indexed 0.90–0.95; header share 0.6–0.9 of chunks.
 
 ## Step 3 — `ocr-fallback` · `technique` · measurement `ocr_fallback_fixed`
 
 - `short`: "OCR fallback" · `title`: "OCR only the pages that need it"
 - `body`:
-  1. "Decide per page: if the text layer has fewer than 200 characters, render the page and run OCR (Docling with RapidOCR, on CPU). {prep:ocr_fallback_fixed.pages_ocr} pages take that path; the rest keep their exact born-digital text."
+  1. "Decide per page: if the text layer has fewer than 200 characters, render the page and run OCR (Docling with RapidOCR, on CPU). {facts:ocr_fallback_fixed.pages_ocr} pages take that path; the rest keep their exact born-digital text."
   2. "Relevant pages indexed rise from {text_layer_fixed.gold_pages_indexed} to **{ocr_fallback_fixed.gold_pages_indexed}**, and recall@5 moves from {text_layer_fixed.recall_at_5} to {ocr_fallback_fixed.recall_at_5}. Ingestion slows from {text_layer_fixed.ingest_ms_per_page} to {ocr_fallback_fixed.ingest_ms_per_page} per page, averaged over all pages."
 - `callout` (tip): "Route by evidence, not by file type: characters in the text layer, image coverage, or a failed language check. Most \"scanned\" PDFs only need OCR on a handful of pages."
 - `changes`: add "OCR on pages under 200 characters" · update "Relevant pages indexed {a} to {b}"
@@ -97,15 +97,15 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
 - `in_production`:
   - "In document-processing pipelines built on layout and OCR services, the first big win was routing: keep the native text where it exists, OCR only pages without a usable text layer. Running OCR on everything cost more, took longer, and replaced perfect text with slightly wrong text."
   - "Page-level routing also made failures debuggable. Every chunk carried the extraction path that produced it, so a bad answer could be traced to an OCR page in minutes."
-- Scene: `ocr` enters active, badge `{prep:…pages_ocr} pages` (info); link `parser-ocr` dashed; flows add `parser→ocr` (request, label "low-text page") and `ocr→parser` (response, payload real OCR excerpt) between `pdfs→parser` and `parser→chunker`. `qrels` badge `indexed {ocr_fallback_fixed.gold_pages_indexed}` (good).
+- Scene: `ocr` enters active, badge `{facts:…pages_ocr} pages` (info); link `parser-ocr` dashed; flows add `parser→ocr` (request, label "low-text page") and `ocr→parser` (response, payload real OCR excerpt) between `pdfs→parser` and `parser→chunker`. `qrels` badge `indexed {ocr_fallback_fixed.gold_pages_indexed}` (good).
 - Hypothesis: gold pages indexed +4–7 pp; recall@5 +0–3 pp; ingest/page ×10–40.
 
 ## Step 4 — `ocr-everything` · `tradeoff` · measurement `ocr_all_fixed`
 
 - `short`: "OCR everything" · `title`: "Why not OCR every page?"
 - `body`:
-  1. "Treat the archive as if it were scanned: ignore the text layer and OCR all {prep.pages_total} pages. Ingestion time goes from {ocr_fallback_fixed.ingest_ms_per_page} to **{ocr_all_fixed.ingest_ms_per_page}** per page."
-  2. "On pages that did have a text layer, OCR output differs from it by a character error rate of {prep:ocr_all_fixed.cer_ocr_vs_text_layer}: part numbers, table cells and small print come out slightly wrong. Recall@5 is {ocr_all_fixed.recall_at_5}, against {ocr_fallback_fixed.recall_at_5} with the fallback."
+  1. "Treat the archive as if it were scanned: ignore the text layer and OCR all {facts.pages_total} pages. Ingestion time goes from {ocr_fallback_fixed.ingest_ms_per_page} to **{ocr_all_fixed.ingest_ms_per_page}** per page."
+  2. "On pages that did have a text layer, OCR output differs from it by a character error rate of {facts:ocr_all_fixed.cer_ocr_vs_text_layer}: part numbers, table cells and small print come out slightly wrong. Recall@5 is {ocr_all_fixed.recall_at_5}, against {ocr_fallback_fixed.recall_at_5} with the fallback."
 - `callout` (warning): "OCR is the slowest stage of ingestion and the only one that can corrupt correct text. Run it where it changes the outcome."
 - `changes`: update "OCR on every page, text layer ignored" · update "Ingest/page {a} to {b}"
 - `code`: null
@@ -118,7 +118,7 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
 - `short`: "Recursive split" · `title`: "Split on structure first, with overlap"
 - `body`:
   1. "Back to the fallback text. Instead of cutting every 400 tokens, split on the strongest boundary available (blank lines, then line breaks, then sentences) and let consecutive chunks share 60 tokens."
-  2. "Recall@5 moves from {ocr_fallback_fixed.recall_at_5} to **{recursive_overlap.recall_at_5}**, MRR from {ocr_fallback_fixed.mrr_at_10} to {recursive_overlap.mrr_at_10}. Overlap costs index size: {prep:recursive_overlap.chunks} chunks instead of {prep:ocr_fallback_fixed.chunks}."
+  2. "Recall@5 moves from {ocr_fallback_fixed.recall_at_5} to **{recursive_overlap.recall_at_5}**, MRR from {ocr_fallback_fixed.mrr} to {recursive_overlap.mrr}. Overlap costs index size: {facts:recursive_overlap.chunks} chunks instead of {facts:ocr_fallback_fixed.chunks}."
 - `callout` (tip): "Overlap is a patch for bad boundaries. When structure is available, a better boundary beats a bigger overlap."
 - `changes`: update "Recursive splitter: paragraph, line, sentence" · add "60-token overlap"
 - `code` (python, caption "Recursive split keeps paragraphs and steps together"): ≤ 20-line `recursive_split` with the separator list.
@@ -130,7 +130,7 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
 - `short`: "Layout-aware" · `title`: "Chunk by section with a layout model"
 - `body`:
   1. "A layout model (Docling) labels every region of every page: section headers, paragraphs, list items, tables, page headers and footers. That turns a flat text stream into a document tree. Chunks now start at section headings, tables stay whole, running headers are dropped, and every chunk is prefixed with its heading path, e.g. *{example.heading_path}*."
-  2. "Recall@5 reaches **{layout_sections.recall_at_5}** (fixed windows on the same pages: {ocr_fallback_fixed.recall_at_5}) and MRR {layout_sections.mrr_at_10}. The price moves to ingestion: layout analysis takes {layout_sections.ingest_ms_per_page} per page on CPU."
+  2. "Recall@5 reaches **{layout_sections.recall_at_5}** (fixed windows on the same pages: {ocr_fallback_fixed.recall_at_5}) and MRR {layout_sections.mrr}. The price moves to ingestion: layout analysis takes {layout_sections.ingest_ms_per_page} per page on CPU."
 - `callout` (insight): "Heading paths are retrieval features. *Fuel servicing > Emergency procedures > Shutdown* inside the chunk matches the way people ask, even when the paragraph itself never repeats those words."
 - `changes`: update "Docling layout analysis replaces pypdf" · add "Section chunks with heading path prefix" · remove "Running page headers and footers"
 - `code` (python, caption "Section chunking over layout items"):
@@ -157,7 +157,7 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
   ```
 - `in_production`:
   - "Layout services that return section headings, tables and reading order changed retrieval more than any embedding model swap we tried. Prefixing chunks with their heading path and keeping tables intact fixed most 'the answer is in the manual but search cannot find it' reports."
-- Scene: `parser.sublabel` "Docling layout model", badge `headers removed` (good) only if `prep:layout_sections.header_chunk_share == 0` (measured); `ocr.sublabel` "bitmap regions only"; `chunker.sublabel` "sections + heading path"; `retriever` badge `recall@5 {layout_sections.recall_at_5}` (good). Flow payload: top chunk excerpt starting with its heading path.
+- Scene: `parser.sublabel` "Docling layout model", badge `headers removed` (good) only if `facts:layout_sections.header_chunk_share == 0` (measured); `ocr.sublabel` "bitmap regions only"; `chunker.sublabel` "sections + heading path"; `retriever` badge `recall@5 {layout_sections.recall_at_5}` (good). Flow payload: top chunk excerpt starting with its heading path.
 - Hypothesis: recall@5 +5–15 pp vs fixed; ingest/page 0.5–2 s.
 
 ## Step 7 — `chunk-size` · `tradeoff` · measurement `layout_large`
@@ -168,7 +168,7 @@ Flow pattern per step (`sequence`): ingestion beats as `event` flows (`pdfs→pa
   2. "Every query now carries **{layout_large.context_tokens}** tokens of context instead of {layout_sections.context_tokens}. Whatever generates the answer pays for those tokens on every request, and long chunks dilute the passage that matters."
 - `callout` (warning): "Recall@k across different chunk sizes is not a fair fight: larger chunks see more pages per slot. Always report context tokens next to recall."
 - `changes`: update "Section cap 400 to 1,200 tokens" · update "Context tokens {a} to {b}"
-- Scene: as step 6; `chunker.sublabel` "sections ≤ 1,200 tokens"; `vector` sublabel `{prep:layout_large.chunks} chunks`; `retriever.status` warning, badge `{layout_large.context_tokens} tokens` (warning).
+- Scene: as step 6; `chunker.sublabel` "sections ≤ 1,200 tokens"; `vector` sublabel `{facts:layout_large.chunks} chunks`; `retriever.status` warning, badge `{layout_large.context_tokens} tokens` (warning).
 - Hypothesis: recall@5 +3–10 pp; context tokens ×2–3.
 
 ## Step 8 — `recap` · `recap` · measurement `layout_sections`

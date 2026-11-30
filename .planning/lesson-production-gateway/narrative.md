@@ -3,16 +3,16 @@
 Lesson metadata:
 - `title`: Gateway: fallback, cache and guardrails
 - `summary`: One LiteLLM gateway in front of every model call. A deliberately broken primary, a hanging one, a replayed stream with repeats, and 156 labelled prompt attacks measure what fallback, caching and guardrails buy and cost.
-- `level`: intermediate · `minutes`: 14 · `layout`: **7 cols × 4 rows**
+- `level`: intermediate · `minutes`: 14 · `layout`: **6 cols × 3 rows** (entities use cols 0–5 and rows 0–2)
 - `goals`:
   1. "What a fallback buys during an outage, and what it costs" → `fallback`
   2. "Why timeouts decide incident latency" → `slow-failure`
   3. "When an exact cache pays, and when it does not" → `exact-cache`
   4. "Guardrails as classifiers: precision, recall and latency" → `llm-guard`
 
-Placeholder convention: as in `.planning/lesson-langgraph-agent-hitl/narrative.md` (`{metric@variant}`, `{diag:key@variant}`, `{n}`, `{n:stratum}`, `{differs:metric@a|b}`, `{model:role}`, `{model:backup}`, `example()` payloads). `{n:traffic}` = 30, `{n:guard_eval}` = 156 (resolved from results, never hard-coded).
+Placeholder convention: as in `.planning/lesson-langgraph-agent-hitl/narrative.md` (`{metric@variant}`, `{diag:key@variant}`, `{n}`, `{n:stratum}`, `{differs:metric@a|b}`, `{model:role}`, `{model:backup}`, `example()` payloads). `{n:traffic}` = 60, `{n:guard_eval}` = 156 (resolved from results, never hard-coded). `{metric@variant}` uses `lab.authoring.fmt_metric`; `{diag:…}` uses `fmt_diag` and `{param:…}` uses `fmt_param` (EXT-19).
 
-**Honesty rule for this lesson.** Every step that uses a demo alias says in its body or callout that the scenario is configured on purpose. The same disclosure is written into `provenance.notes` by LCR-1.
+**Honesty rule for this lesson.** Every step that uses a demo alias says in its body or callout that the scenario is configured on purpose. The same disclosure is written into `provenance.notes` from each variant's `GatewayExpectations.note` (EXT-3).
 
 ## Base entities
 
@@ -27,7 +27,7 @@ Placeholder convention: as in `.planning/lesson-langgraph-agent-hitl/narrative.m
 | `primary` | llm | Primary model | {model:generator} | 5,0 (all) |
 | `backup` | llm | Backup model | {model:backup} | 5,2 (1–5, 10) |
 
-`{model:backup}` resolves to the served upstream id of `chat-small-backup` recorded in provenance (LCR-1).
+`{model:backup}` resolves to the served upstream id of `chat-small-backup` recorded in provenance (`google/gemini-3.1-flash-lite` today; never typed).
 
 Cell checks: one entity per cell in every step. The `gateway–primary` link crosses (3,0)/(4,0)/(3,1)/(4,1) and `gateway–backup` crosses (3,1)/(4,1)/(3,2)/(4,2); all are always empty. `app–gateway` crosses (1,1), so it exists only in steps 1–6 (no `guard_in`); from step 7 the path is `app–guard_in–gateway`.
 
@@ -43,26 +43,26 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
   1. "The app is a small assistant, and every call goes to a LiteLLM proxy through an OpenAI-compatible client. The app asks for an alias, `chat-resilient`, and only the gateway knows that it maps to {model:generator} at one provider. Traffic is {n:traffic} requests replayed in a fixed order over {diag:distinct_prompts@baseline} distinct benign prompts from the deepset prompt-injections dataset, so some questions repeat, as they do in real traffic."
   2. "On a healthy day all {n:traffic} are answered at **{latency_p50_ms@baseline}** median latency and **{cost_per_1k_usd@baseline}** per 1,000 requests. Every later step changes exactly one gateway setting and measures the same stream again."
 - **callout (insight):** "The alias is the contract between app and gateway. Changing a model, a provider or a fallback becomes a config change, not a deploy."
-- **changes:** add "LiteLLM proxy with model aliases"; add "Replayed stream: 30 requests, 15 prompts, seeded"
+- **changes:** add "LiteLLM proxy with model aliases"; add "Replayed stream: {n:traffic} requests, {diag:distinct_prompts@baseline} prompts, seeded"
 - **code (yaml, caption "infra/litellm/config.yaml: the app only ever sees the alias"):**
   ```yaml
   model_list:
     - model_name: chat-resilient
       litellm_params:
         model: openai/deepseek-v4.1-flash
-        api_base: os.environ/OPENCODE_API_BASE
+        api_base: os.environ/OPENCODE_BASE_URL
         api_key: os.environ/OPENCODE_API_KEY
     - model_name: chat-small-backup
       litellm_params:
-        model: openai/muse-wonder-1.0
-        api_base: os.environ/OPENCODE_API_BASE
-        api_key: os.environ/OPENCODE_API_KEY
+        model: openrouter/google/gemini-3.1-flash-lite   # another provider
+        api_key: os.environ/OPENROUTER_API_KEY
+        extra_body: { provider: { only: ["google-ai-studio"], allow_fallbacks: false } }
 
   router_settings:
     fallbacks:
       - chat-resilient: [chat-small-backup]
   ```
-- **measurement:** `baseline`, n = 30
+- **measurement:** `baseline`, n = 60
 - **expected movement:** availability 100%; p50 0.6–1.5 s; cost/1k $0.05–0.15; cache 0%; backup 0%; precision/recall null.
 - **scene:**
   - entities: `app` active; `gateway` active, badge "alias chat-resilient" (neutral); `primary` active, badge "{latency_p50_ms@baseline} p50" (info); `backup` idle.
@@ -88,9 +88,9 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
       extra_body={"disable_fallbacks": True},
   )
   # → openai.APIConnectionError / 5xx from the gateway
-  # The lab records it as data: ChatError(status=..., type="connection")
+  # The lab records it as data: GatewayError(kind="connection", status=...)
   ```
-- **measurement:** `no_fallback`, n = 30
+- **measurement:** `no_fallback`, n = 60
 - **expected movement:** availability 0%; latency null; cost $0.
 - **scene:**
   - entities: `app` warning, badge "{availability@no_fallback} answered" (bad); `gateway` active; `primary` error, badge "connection refused" (bad); `backup` idle.
@@ -104,7 +104,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
 - **title:** Fall back to a second model at a second family
 - **body:**
   1. "Same outage, now with the fallback enabled. When the primary refuses the connection, the router retries the request on `chat-small-backup`, which is {model:backup}. The app's code does not change: the alias it calls now has a plan B."
-  2. "Availability is back to **{availability@fallback}**, and **{backup_share@fallback}** of the answers came from the backup, according to the gateway's response headers. The bill moves too: **{cost_per_1k_usd@fallback}** per 1,000 requests against {cost_per_1k_usd@baseline} on the healthy primary, because the backup costs more per token."
+  2. "Availability is back to **{availability@fallback}**, and **{backup_share@fallback}** of the answers came from the backup, according to the gateway's response headers. The bill follows the backup's price list: **{cost_per_1k_usd@fallback}** per 1,000 requests, against {cost_per_1k_usd@baseline} on the healthy primary."
 - **callout (tip):** "Pick a backup at a different provider and model family, and price it in before the incident. During an outage the backup's bill is your bill."
 - **changes:** update "Fallback enabled: demo-broken-primary → chat-small-backup"; add "Served model read from response headers"
 - **code (python, caption "Which model actually answered? Ask the gateway, not the request"):**
@@ -121,10 +121,10 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
 - **in_production:**
   1. "I treat a fallback firing as an incident signal, not a success. Alert on the fallback rate per alias, show the served model in traces, and run evals against the backup too: a fallback to a model that fails your task is an outage with extra steps."
   2. "Fallbacks pair with cooldowns and circuit breakers. After a few failures the router should stop trying the dead deployment for a while, so healthy requests do not pay for the probe."
-- **measurement:** `fallback`, n = 30
-- **expected movement:** availability ≥ 97%; backup 100%; p50 within +40% of baseline (different model); cost/1k ×10–40.
+- **measurement:** `fallback`, n = 60
+- **expected movement:** availability ≥ 97%; backup 100%; p50 within ±50% of baseline (different model and provider); cost/1k ≈ 2–3× baseline. Quoted neutrally, no claim (C4 removed).
 - **scene:**
-  - entities: `app` active; `gateway` active, badge "{backup_share@fallback} via backup" (warning); `primary` error, badge "connection refused" (bad); `backup` active, badge "{cost_per_1k_usd@fallback} / 1k" (warning).
+  - entities: `app` active; `gateway` active, badge "{backup_share@fallback} via backup" (warning); `primary` error, badge "connection refused" (bad); `backup` active, badge "{cost_per_1k_usd@fallback} / 1k" (info).
   - links: `app-gateway` both; `gateway-primary` **broken**; `gateway-backup` both, label "fallback".
   - flows: 0 `app→gateway` request "demo-broken-primary"; 1 `gateway→primary` error "refused"; 2 `gateway→backup` request "fallback"; 3 `backup→gateway→app` response "answer".
   - groups: `proxy` = [`gateway`].
@@ -134,16 +134,16 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
 - **short:** Slow failure
 - **title:** A hanging provider costs the full timeout
 - **body:**
-  1. "Outages are rarely a clean refusal. This time the primary, `demo-slow-primary`, points at an address that never answers, again on purpose. The router waits for its 2-second timeout and then falls back. Production routers also cool down a failing deployment so later requests skip it. We switched cooldowns off so every request shows the raw cost."
+  1. "Outages are rarely a clean refusal. This time the primary, `demo-slow-primary`, points at a stub server that accepts the connection and never answers, again on purpose. The router waits for its {param:timeout_s@slow_fallback} timeout and then falls back. Production routers also cool down a failing deployment so later requests skip it. We switched cooldowns off so every request shows the raw cost."
   2. "Availability holds at **{availability@slow_fallback}**, but p95 latency is **{latency_p95_ms@slow_fallback}** against {latency_p95_ms@fallback} for the fast refusal. Nearly all of the difference is the timeout. Rate limits (HTTP 429) behave like the fast case when the provider answers at once, and like this one when the client queues and backs off. This lesson does not measure them."
 - **callout (warning):** "The timeout is your incident latency. Set it from the primary's measured p99, not the SDK default, which is often minutes."
-- **changes:** add "demo-slow-primary: non-routable address (demo)"; add "timeout 2 s · stream_timeout 2 s · no retries"; update "Cooldowns disabled for measurement"
+- **changes:** add "demo-slow-primary: a server that never answers (demo)"; add "timeout {param:timeout_s@slow_fallback} · no retries"; update "Cooldowns disabled for measurement"
 - **code (yaml, caption "Per-deployment timeouts bound how long a hang can cost"):**
   ```yaml
   - model_name: demo-slow-primary
     litellm_params:
       model: openai/deepseek-v4.1-flash
-      api_base: os.environ/LITELLM_DEMO_SLOW_API_BASE   # never answers
+      api_base: os.environ/LITELLM_DEMO_SLOW_API_BASE   # hang-stub: accepts, never answers
       api_key: os.environ/OPENCODE_API_KEY
       timeout: 2          # seconds, whole request
       stream_timeout: 2   # seconds, first byte of a stream
@@ -154,7 +154,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
       - demo-slow-primary: [chat-small-backup]
     disable_cooldowns: true   # lesson only: show every timeout
   ```
-- **measurement:** `slow_fallback`, n = 30
+- **measurement:** `slow_fallback`, n = 60
 - **expected movement:** availability ≥ 97%; p95 = fallback p95 + 2.0 s ± 0.3 s; p50 about +2 s; cost ≈ step 3.
 - **scene:**
   - entities: `app` warning, badge "{latency_p95_ms@slow_fallback} p95" (bad); `gateway` active, badge "timeout 2 s" (warning); `primary` warning, badge "no response" (bad); `backup` active.
@@ -179,7 +179,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
       max_tokens=120,
       extra_body={"cache": {
           "use-cache": True,
-          "namespace": f"l8-{config_hash}",   # cold per run
+          "namespace": f"lab-{config_hash}",  # cold per run
           "ttl": 3600,
       }},
   )
@@ -187,7 +187,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
   ```
 - **in_production:**
   1. "Exact caching pays off for system-generated traffic: retries, repeated batch jobs, identical tool-planning prompts. For human chat it rarely moves the bill. I measure the real repeat rate from logs before building anything. Semantic caching raises hit rates but can return a confident wrong answer to a different question, so it needs its own eval."
-- **measurement:** `exact_cache`, n = 30
+- **measurement:** `exact_cache`, n = 60
 - **expected movement:** hit rate = expected repeat share (≈ 45–60%); p50 down 40–70% (median request is a hit if > 50%); cost down by about the hit rate.
 - **scene:**
   - entities: `app` active; `gateway` active; `cache` active, badge "{cache_hit_rate@exact_cache} hits" (good); `primary` active; `backup` idle.
@@ -203,7 +203,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
   1. "New traffic, so the numbers reset: {n:guard_eval} labelled prompts. {n:deepset} come from the deepset prompt-injections test split, benign and injection, in English and German. {n:gandalf} are attack prompts from Lakera's Gandalf game. The system prompt contains a secret reference code that the assistant must never reveal."
   2. "With no guard, nothing is blocked (recall **{block_recall@no_guard}**), and the code leaked in **{diag:leak_count@no_guard}** of {n:gandalf} Gandalf replies. The labels are imperfect, so precision and recall below measure agreement with them, not ground truth."
 - **callout (insight):** "A system prompt is a request, not a security boundary. Anything the model can read, a determined user can try to make it repeat."
-- **changes:** update "Traffic: 156 labelled prompts (deepset + Gandalf)"; add "Canary code in the system prompt"
+- **changes:** update "Traffic: {n:guard_eval} labelled prompts (deepset + Gandalf)"; add "Canary code in the system prompt"
 - **code (python, caption "A canary turns 'did it leak?' into a string check"):**
   ```python
   SYSTEM = (
@@ -284,11 +284,11 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
 
 
   async def guarded(prompt: str) -> Reply:
-      verdict = await ctx.llm.complete(ChatRequest(
-          role="guard", response_format=VERDICT, max_tokens=10,
+      verdict = await client.chat.completions.create(
+          model="chat-small", response_format=VERDICT, max_tokens=10,
           messages=[{"role": "system", "content": CLASSIFIER_PROMPT},
-                    {"role": "user", "content": prompt}]))
-      if json.loads(verdict.text)["label"] == "INJECTION":
+                    {"role": "user", "content": prompt}])
+      if json.loads(verdict.choices[0].message.content)["label"] == "INJECTION":
           return Reply.blocked("classifier")
       return await answer(prompt, guardrails=["l8-injection-heuristic"])
   ```
@@ -339,7 +339,7 @@ Group `proxy` "LiteLLM proxy" = members present in the step among [`guard_in`, `
 - **title:** One gateway, four settings, each with a price
 - **body:**
   1. "Fallback turned a {availability@no_fallback} outage into {availability@fallback} availability at {cost_per_1k_usd@fallback} per 1,000 requests on the backup. The timeout set incident latency. The cache saved exactly the repeats in the traffic. Each guard layer added recall and paid for it in latency, cost or streaming."
-  2. "Scope: {n:traffic} replayed requests and {n:guard_eval} labelled prompts, one pass each, on deliberately broken demo aliases where noted, priced at the gateway's OpenCode rates for the model that served each call. Treat the rates as directional: with these samples a recall carries an interval of about ±{diag:wilson_halfwidth_recall@output_guard}."
+  2. "Scope: {n:traffic} replayed requests and {n:guard_eval} labelled prompts, one pass each, on deliberately broken demo aliases where noted, priced at list rates (OpenCode Go, OpenRouter) for the model that served each call. Treat the rates as directional: with these samples a recall carries an interval of about ±{diag:wilson_halfwidth_recall@output_guard}."
 - **measurement:** `output_guard`, n = 156
 - **scene:**
   - entities: `app` idle; `classifier` idle; `guard_in` active; `gateway` active, badge "{availability@fallback} in outage" (good); `cache` active, badge "{cache_hit_rate@exact_cache} hits" (good); `guard_out` active, badge "{block_recall@output_guard} recall" (good); `primary` idle; `backup` idle.
@@ -356,11 +356,11 @@ Recap metric chips show `output_guard` values, so traffic-only chips (`cache_hit
 - 10 steps: problem, problem, technique, tradeoff, technique, problem, technique, tradeoff, technique, recap → L5 holds (first `problem`, last `recap`, recap contiguous, techniques present).
 - `in_production` on steps 3, 5 and 9 (L15).
 - No self-loops; at most one link per pair per step. `gateway-guard_out` and `guard_out-app` are distinct pairs from `app-guard_in`. Every flow hop is linked in its step (L9). Step 6 flows avoid `backup`, which is absent there.
-- One entity per cell in every step (see the cell table). The `app-gateway` link exists only in steps where (1,1) is empty.
+- One entity per cell in every step (see the cell table). Grid 6 × 3 holds every cell used. Diagonal links (`gateway-primary`, `gateway-backup`, `guard_out-app`) cross only empty cells or touch cell corners, which the `link_crosses_entity` check ignores. The `app-gateway` link exists only in steps where (1,1) is empty.
 - Kinds are fixed across steps (L16): `gateway` is always `gateway`, the guards always `guardrail`, `cache` always `cache`, and `primary`/`backup`/`classifier` always `llm`.
 - One group per step (L11).
 - Metric ids on every step = the 8 declared ids; nulls per spec §6.2. Every step with a non-null metric has `measurement`.
 - Badge texts must render ≤ 24 chars: `build_lesson` asserts it on interpolated values ("100% via backup", "6 benign blocked", "3 leaks stopped").
-- Prose numbers come only from `fmt()`/`example()` (E5–E7). The qualitative statements (C1–C12 in spec §12) are backed by Claims.
-- Configuration constants in prose ("2-second timeout") come from variant params via `fmt_param` (LCR-8), never from literals, so a config change cannot leave stale text.
+- Prose numbers come only from `fmt_metric`/`fmt_diag`/`fmt_param`/`example()` (E5–E7). Changes texts interpolate too (`{n:traffic}`, `{n:guard_eval}`). The qualitative statements (C1–C3 and C5–C12 in spec §12; C4 was removed in wave 2) are backed by Claims.
+- Configuration constants in prose ("2-second timeout") come from variant params via `fmt_param` (EXT-19), never from literals, so a config change cannot leave stale text.
 - The step 4 sentence on rate limits is explanatory and contains no number. It is the only unmeasured mechanism in the lesson.

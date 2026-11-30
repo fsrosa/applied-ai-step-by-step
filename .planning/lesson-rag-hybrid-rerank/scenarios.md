@@ -8,8 +8,8 @@
 ### Acceptance Criteria
 - [ ] The lesson file passes `make contract-check` (all L/C/X rules) and `provenance.placeholder == false`.
 - [ ] Every non-null step metric equals the cached measurement for its variant (lab export E7 passes).
-- [ ] Provenance lists `generator = deepseek-v4.1-flash`, `embedder = bge-m3`, `reranker = BAAI/bge-reranker-base` (upstream ids from the gateway), `judge = gpt-6-luna`, and the dataset with URL, `CC-BY-2.5`, revision `8a845907…`, subset text and sample size.
-- [ ] `provenance.notes` states: corpus construction (6,081 relevant abstracts), sample size and seed, pricing table version (promo vs list), exact search, rerank depth, Ragas version.
+- [ ] Provenance lists `generator = deepseek-v4.1-flash`, `embedder = qwen3-embedding-8b`, `reranker = BAAI/bge-reranker-base` (upstream ids from the gateway), `judge = gpt-6-luna`, and the dataset with URL, `CC-BY-2.5`, revision `8a845907…`, subset text and sample size.
+- [ ] `provenance.notes` states: corpus construction (6,081 relevant abstracts), sample size and seed, pricing table version (OpenCode Go list prices), exact search, rerank depth, Ragas version.
 
 ## Scenario 2: Retrieval-only steps are honest about what they did not measure
 **Given:** the BM25, hybrid RRF and rerank-depth steps run retrieval without generating answers.
@@ -46,7 +46,7 @@
 **Then:** retrieval p50 for depth 100 is clearly higher and recall@10 barely changes (claim C8), and the scene's rerank token visibly takes longer (measured `duration_ms`).
 
 ### Acceptance Criteria
-- [ ] TEI accepted 100 documents per request (infra I-1) or the adapter batched them; either way the recorded latency covers all batches.
+- [ ] TEI accepted 100 documents in one request (infra INF-2, `--max-client-batch-size 128`), and no pair failed on length (`--auto-truncate`).
 - [ ] The run config records TEI image tag, model id and lab concurrency, since CPU latency depends on them.
 
 ## Scenario 6: The lesson stays within budget

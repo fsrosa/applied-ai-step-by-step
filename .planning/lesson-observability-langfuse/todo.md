@@ -1,23 +1,24 @@
 # Todo: Lesson `observability-langfuse`
 
 ## Preparation
-- [ ] Infra up (Langfuse v4.88, LiteLLM with `langfuse_otel`, `traceparent` honoured), with `model_info` prices for `deepseek-v4.1-flash` (CR-I1).
-- [ ] Lab framework: CR-L7 (tracing ownership, OTel-context `traceparent`), CR-L8 (enrichment hook + `TraceReader`), CR-L9 (`langfuse>=5,<6`), CR-L2 (reasoning off).
-- [ ] **Spike Q1** (≤ 1 h, a few cents): one request with LiteLLM + metadata prompt fields. Does the gateway generation show `promptName`/`promptVersion` in Langfuse? Decide native vs fallback (CR-I2).
-- [ ] **Spike Q2/Q3**: confirm the read-back endpoint fields on v4.88 OpenAPI; test two SDK clients with different `sample_rate` in one process; confirm the `update_prompt` signature in SDK v5.
+- [x] Grilled in wave 2 (`.planning/review-wave2.md`); spec §13 resolved; `state: confirmed`.
+- [ ] Infra up (Langfuse v4.88, LiteLLM with `langfuse_otel`, `traceparent` honoured); `model_info` prices already match `pricing.toml`; INF-1 reasoning off.
+- [ ] Lab extensions merged (`.planning/lab-extensions/`): blocking EXT-24, EXT-1, EXT-11, EXT-15, EXT-16, EXT-17; also EXT-19.
+- [ ] **Spike Q1** (≤ 1 h, a few cents): one request through LiteLLM with the prompt reference in top-level `metadata` (needs EXT-2, or a raw `httpx` call for the spike). Does the gateway generation show `promptName`/`promptVersion` in Langfuse? If yes: native (EXT-2 becomes blocking). If no: `LAB_TRACING_GENERATIONS=lab` plus INF-7 for this lesson's run.
+- [ ] **Spike Q2**: confirm `promptName`, `promptVersion` and cost per observation on `GET /api/public/v2/observations?traceId=` (v4.88); confirm the `update_prompt` signature in SDK v5; save the responses as `trace_shape` fixtures.
 - [ ] `lab datasets fetch/lock observability-langfuse` at revision `1846984189f2bc0ac51c6fc3a600fa9e1714e0c6`.
 
 ## Implementation Steps (Inside-Out)
 - [ ] 1. Layer 1 + unit tests:
   - [ ] `dataset.py` (labels, ids, quirks)
-  - [ ] `prompts.py` (texts, `content_sha`)
+  - [ ] `prompts.py` (texts, hashes in `params`)
   - [ ] `parsing.py`
   - [ ] `trace_shape.py` (on recorded real API responses saved during the spike)
-  - [ ] `is_sampled`
+  - [ ] (sampling rule is the lab's, EXT-15; the lesson only tests the share)
   - [ ] `scoring.py`, `metrics.py` (8 specs)
-- [ ] 2. `app.py` with tracing strategies + fake-gateway tests (span tree, `traceparent` on/off).
-- [ ] 3. `prepare.py` (idempotent registry) + fake registry test.
-- [ ] 4. `enrich.py` with polling + fake `TraceReader` test; `variants.py` (5 variants with `estimate`); `__init__.py` `LESSON`; registry; `models.toml` lesson roles.
+- [ ] 2. `app.py` with `ctx.stage` blocks + fake-gateway tests (span tree, stage `traceparent`, off and unsampled flags).
+- [ ] 3. `prepare.py` (`pctx.prompts.ensure`) + `InMemoryPromptRegistry` idempotence test.
+- [ ] 4. `enrich.py` (`Enrichment` over the fake `TraceReader`); `variants.py` (5 variants with `estimate`); `__init__.py` `LESSON`; registry; `models.toml` lesson roles.
 - [ ] 5. `narrative.py` (scenes, selectors, `CLAIMS`, generated sentences) + test on synthetic results.
 - [ ] 6. Live: one sample per variant, check in the Langfuse UI, then `lab estimate` ≤ $0.33, full run (n = 200), `lab report` (ingestion delay, orphan share, cost deviation), revise prose if a claim fails.
 - [ ] 7. Record cassettes (≤ 5 per variant), results + enrichment fixtures, trace JSON fixtures.

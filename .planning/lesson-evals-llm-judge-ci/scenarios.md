@@ -58,7 +58,7 @@
 - [ ] The fixture contains no article or summary text.
 
 ## Scenario 7: The lesson fits the budget including judge calls
-**Given:** `LAB_MAX_USD=0.50`; `pricing.toml` carries `gpt-6-luna` (0.10 / 0.01 / 0.50) and `deepseek-v4.1-flash` (0.12 / 0.0024 / 0.48).
+**Given:** `LAB_MAX_USD=0.50`; `pricing.toml` carries `gpt-6-luna` (0.10 / 0.01 / 0.50) and `deepseek-v4.1-flash` (0.15 / 0.003 / 0.60), the OpenCode Go list prices.
 **When:** `lab estimate evals-llm-judge-ci` runs after a 1-article calibration of DeepEval's template sizes.
 **Then:** The estimate × 1.5 is ≤ $0.50. The manifest's actual spend, judge included, is ≤ $0.50.
 

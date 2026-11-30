@@ -45,7 +45,7 @@ Groups: steps 3, 5–7: `team_restaurant` "Restaurant team" = [`w_restaurant`, `
 - **title:** One travel agent, four domains, ten tools
 - **body:**
   1. "Each task is a MultiWOZ goal from a traveller in Cambridge. For example: *an expensive Chinese restaurant in the north for one at 16:45 on Tuesday, and a train from Bishops Stortford arriving by 12:45*. The dataset ships the venue and timetable databases for restaurants, hotels, attractions and trains."
-  2. "The baseline is one agent holding all 10 tools as plain Python functions. A task counts as solved when every booking matches the goal's constraints in the database, the requested details (phone, postcode, fee) are in the reply, and booking references are quoted. One agent solves **{success_rate@single_inproc}** of {n} tasks with **{llm_calls_per_task@single_inproc}** model calls each."
+  2. "The baseline is one agent holding all 10 tools as plain Python functions. A task counts as solved when every booking matches the goal's constraints in the database, the requested details (phone, postcode, fee) are in the reply, and booking references are quoted. One agent solves **{success_rate@single_inproc}** of {n} tasks with **{llm_calls_per_request@single_inproc}** model calls each."
 - **callout (insight):** "Ten tools is not tool sprawl. The question here is narrower: when does splitting the agent pay for itself?"
 - **changes:** add "Single ReAct agent, 10 in-process tools"; add "Deterministic scoring against the MultiWOZ databases"
 - **code (python, caption "A domain tool is a plain function"):**
@@ -79,7 +79,7 @@ Groups: steps 3, 5–7: `team_restaurant` "Restaurant team" = [`w_restaurant`, `
 - **title:** Move each domain's tools behind its own MCP server
 - **body:**
   1. "Each domain now runs as its own MCP server: a Python process built with the official `mcp` SDK and speaking JSON-RPC over stdio. The agent discovers the tools with `list_tools` at start-up. Tool names, schemas and prompts are identical to step 1, and a test asserts it."
-  2. "The model sees the same input, so behaviour stays within noise: success {differs:success_rate@single_inproc|single_mcp}, **{tokens_per_task@single_mcp}** tokens per task. What changes is the tool round trip, **{tool_ms_p50@single_mcp}** at p50 against **{tool_ms_p50@single_inproc}** in-process. Who owns and deploys the tools changes too."
+  2. "The model sees the same input, so behaviour stays within noise: success {differs:success_rate@single_inproc|single_mcp}, **{tokens_per_request@single_mcp}** tokens per task. What changes is the tool round trip, **{tool_ms_p50@single_mcp}** at p50 against **{tool_ms_p50@single_inproc}** in-process. Who owns and deploys the tools changes too."
 - **callout (insight):** "MCP is a deployment and ownership boundary. It does not make the model smarter, and it should not make it worse."
 - **changes:** add "4 MCP servers over stdio: restaurant, hotel, attraction, train"; update "Tools discovered at start-up via list_tools"; remove "In-process tool functions"
 - **code (python, caption "One FastMCP server per domain; one persistent session per server"):**
@@ -122,7 +122,7 @@ Groups: steps 3, 5–7: `team_restaurant` "Restaurant team" = [`w_restaurant`, `
 - **title:** A supervisor that delegates to one worker per domain
 - **body:**
   1. "The single agent becomes a supervisor and four workers. The supervisor has no domain tools. It has one handoff tool per worker, such as `ask_restaurant_worker(request)`, and it writes the final reply. Each worker is a small agent bound only to its own MCP server, with a domain prompt."
-  2. "On all {n} tasks: success {differs:success_rate@single_mcp|supervisor}, **{handoffs_per_task@supervisor}** handoffs and **{llm_calls_per_task@supervisor}** model calls per task (one agent needed {llm_calls_per_task@single_mcp}), **{tokens_per_task@supervisor}** tokens. Every handoff is a worker loop plus a supervisor turn to read its report."
+  2. "On all {n} tasks: success {differs:success_rate@single_mcp|supervisor}, **{handoffs_per_task@supervisor}** handoffs and **{llm_calls_per_request@supervisor}** model calls per task (one agent needed {llm_calls_per_request@single_mcp}), **{tokens_per_request@supervisor}** tokens. Every handoff is a worker loop plus a supervisor turn to read its report."
 - **callout (warning):** "The supervisor re-reads every worker report. Multi-agent cost grows with handoffs, not with tools."
 - **changes:** add "Supervisor with 4 handoff tools"; add "4 workers, each bound to one MCP server"; remove "Single agent with all tools"
 - **code (python, caption "Handoffs are just tools that run another agent"):**
@@ -160,7 +160,7 @@ Groups: steps 3, 5–7: `team_restaurant` "Restaurant team" = [`w_restaurant`, `
 - **title:** Half the tasks touch one domain, and one agent handles them
 - **body:**
   1. "MultiWOZ goals come in two shapes, so the sample is stratified: {n:one_domain} goals touch one domain and {n:two_domain} touch two. This step and the next show only the one-domain half."
-  2. "Here the single MCP agent solves **{success_rate@single_mcp_one}** with **{llm_calls_per_task@single_mcp_one}** model calls, at **{cost_per_1k_usd@single_mcp_one}** per 1,000 tasks."
+  2. "Here the single MCP agent solves **{success_rate@single_mcp_one}** with **{llm_calls_per_request@single_mcp_one}** model calls, at **{cost_per_1k_usd@single_mcp_one}** per 1,000 tasks."
 - **callout (insight):** "Read the slice, not the average. Averages hide where an architecture pays and where it only costs."
 - **changes:** update "Slice: one-domain goals only (same runs as step 2)"
 - **measurement:** `single_mcp_one` (slice), n = 12
@@ -172,7 +172,7 @@ Groups: steps 3, 5–7: `team_restaurant` "Restaurant team" = [`w_restaurant`, `
 - **short:** 1-domain: supervisor
 - **title:** The same one-domain tasks through the supervisor
 - **body:**
-  1. "With only one worker to call, the supervisor still spends a turn delegating and a turn reading the report: **{llm_calls_per_task@supervisor_one}** model calls against **{llm_calls_per_task@single_mcp_one}**, and **{cost_per_1k_usd@supervisor_one}** against **{cost_per_1k_usd@single_mcp_one}** per 1,000 tasks. Success {differs:success_rate@single_mcp_one|supervisor_one}."
+  1. "With only one worker to call, the supervisor still spends a turn delegating and a turn reading the report: **{llm_calls_per_request@supervisor_one}** model calls against **{llm_calls_per_request@single_mcp_one}**, and **{cost_per_1k_usd@supervisor_one}** against **{cost_per_1k_usd@single_mcp_one}** per 1,000 tasks. Success {differs:success_rate@single_mcp_one|supervisor_one}."
   2. "On the two-domain half the comparison is {success_rate@single_mcp_multi} for one agent and {success_rate@supervisor_multi} for the supervisor. That half is where any benefit of specialisation would have to show up."
 - **callout (warning):** "Multi-agent is not worth it when one prompt can hold the whole job. You pay the coordination tax on every request."
 - **changes:** update "Slice: one-domain goals through the supervisor (same runs as step 3)"

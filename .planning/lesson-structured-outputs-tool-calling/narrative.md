@@ -2,8 +2,8 @@
 
 Storyboard for `narrative.py::build_lesson`. Prose is final-quality English. **No number here is a result.** Every number in body, badges and payloads is interpolated from `results` at export:
 
-- `{v.m}` = `lab.authoring.fmt(results, "<variant v>", "<metric m>")`, e.g. `{prompt_only.parse_failure_rate}`.
-- `{diag.v.key}` = a diagnostic from `results.variants[v].diagnostics` or computed from its records in `narrative.py` (pure), formatted with `format_value`.
+- `{v.m}` = `lab.authoring.fmt_metric(results, "<variant v>", "<metric m>")`, e.g. `{prompt_only.parse_failure_rate}`.
+- `{diag.v.key}` = a diagnostic from `results.variants[v].diagnostics`, or a mean score computed from `results.variants[v].records` in `narrative.py` (pure: `retry_rate` = mean of `retried`, `shortlist_hit_rate` = mean of `shortlist_hit`). Formatted with `fmt_diag` (EXT-19).
 - `{ex.v.<selector>}` = a payload preview from `lab.authoring.example(results, v, where=...)`, truncated to 120 chars with `truncate_payload`.
 - `{n}` = `Measurement.sample_size`. `{n_dropped}` = samples excluded as non-strict-expressible.
 
@@ -203,4 +203,4 @@ Links keep ids across steps: `question-app` (arrow both), `app-llm` (both), `app
 
 `trace_url` per step: `traces.trace_url(...)` of the representative sample (null until the public Langfuse exists).
 
-`provenance.notes` (built in `build_lesson` from results, not typed): pricing table version and the promo flag, sampling description (60 + 60, seed), `n_dropped`, the stub executor note, the distractor-pool description, and whether `json_schema` strict was accepted and enforced by the provider.
+`provenance.notes` (built in `build_lesson` from results, not typed): pricing table version ("costs at OpenCode Go list prices"), sampling description (50 + 50, seed), `n_dropped`, the stub executor note, the distractor-pool description, and whether `json_schema` strict was accepted and enforced by the provider.

@@ -1,13 +1,13 @@
 # Narrative & Storyboard: `rag-hybrid-rerank`
 
-Source of truth for `lab/src/lab/lessons/rag_hybrid_rerank/narrative.py` and `scenes.py`. Prose is final-quality; numbers are **never typed**: `{variant.metric}` is interpolated with `lab.authoring.fmt(results, variant, metric)`; `{slice:variant.metric|rare}` / `|non_rare` with the slice helper (spec §4); `{dataset.*}` are facts computed by the loader (counts), not literals. "Hypothesis" lines are expectations for review only; they never reach the lesson JSON.
+Source of truth for `lab/src/lab/lessons/rag_hybrid_rerank/narrative.py` and `scenes.py`. Prose is final-quality; numbers are **never typed**: `{variant.metric}` is interpolated with `lab.authoring.fmt_metric(results, variant, metric)`; `{slice:variant.metric|rare}` / `|non_rare` is a mean over the variant's records filtered by the `has_rare_term` score (pure, in `slices.py`), formatted with `lesson_contract.authoring.format_value(value, results.metric(metric))`; `{dataset.*}` are facts computed by the loader (counts), not literals. "Hypothesis" lines are expectations for review only; they never reach the lesson JSON.
 
 ## Lesson metadata
 
 - `id`: `rag-hybrid-rerank` · `title`: `RAG: naive to hybrid to rerank` (equals catalog title, rule C3)
 - `summary`: "Vector search blurs exact biomedical terms. Add BM25, fuse rankings with RRF, rerank with a cross-encoder, and measure what each layer buys in recall, answer quality and latency."
 - `level`: `intermediate` · `minutes`: 12
-- `layout`: `{cols: 5, rows: 3}`
+- `layout`: `{cols: 4, rows: 3}`
 - `goals` (≤ 6):
   1. "Why pure vector search misses exact biomedical terms" → `lexical-gap`
   2. "BM25 as a complement to embeddings, not a replacement" → `bm25`
@@ -22,16 +22,16 @@ Source of truth for `lab/src/lab/lessons/rag_hybrid_rerank/narrative.py` and `sc
 | `user` | client | Question | BioASQ test set | 0,1 | 1 |
 | `app` | service | RAG service | Python | 1,1 | 1 |
 | `retriever` | retriever | Retriever | (per step) | 2,1 | 1 |
-| `embedder` | embedder | bge-m3 | 1,024 dims | 3,0 | 1 |
-| `vector` | vector_db | pgvector | `{dataset.corpus_size}` abstracts | 4,0 | 1 |
+| `embedder` | embedder | qwen3-embedding-8b | 1,024 dims | 2,0 | 1 |
+| `vector` | vector_db | pgvector | `{dataset.corpus_size}` abstracts | 3,0 | 1 |
 | `bm25` | search_index | BM25 | in-process | 3,2 | 3 |
-| `reranker` | reranker | Cross-encoder | bge-reranker-base · CPU | 4,1 | 5 |
+| `reranker` | reranker | Cross-encoder | bge-reranker-base · CPU | 3,1 | 5 |
 | `llm` | llm | LLM | via LiteLLM | 1,2 | 1 |
 | `judge` | evaluator | Ragas judge | faithfulness + correctness | 0,2 | 1 |
 
 Links (id = `<source>-<target>` unless noted; at most one per pair, rule L8):
 `user-app` (arrow both), `app-retriever` (both), `retriever-embedder` (both, label "embed query"), `retriever-vector` (both, label "cosine top-k"), `retriever-bm25` (both, from step 3), `retriever-reranker` (both, from step 5), `app-llm` (both), `app-judge` (dashed, arrow end, label "offline eval").
-Geometry check: no link passes through an occupied third cell (warning-level lint): `retriever(2,1)→vector(4,0)` crosses the (3,0)/(3,1) boundary between `embedder` and an empty cell; `retriever(2,1)→reranker(4,1)` crosses empty (3,1).
+Geometry check (`link_crosses_entity`, exact cell-centre segments): every link joins adjacent or diagonally adjacent cells. `retriever(2,1)` touches `embedder(2,0)`, `vector(3,0)` (diagonal, corner only), `reranker(3,1)` and `bm25(3,2)` (diagonal); `app(1,1)` touches `llm(1,2)` and `judge(0,2)` (diagonal). The earlier 5 × 3 layout put `embedder` at (3,0) on the `retriever(2,1)→vector(4,0)` segment, which the contract flags. Group `hybrid` (cols 2–3, rows 0–2) contains no non-member.
 
 Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence` plays concurrently (equal `order`). Payloads ≤ 120 chars, truncated with `lab.authoring.truncate_payload`, taken from real records via `example(...)`.
 
@@ -41,10 +41,10 @@ Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence`
 
 - `short`: "Naive vector" · `title`: "Vector search alone: fluent answers on partial context"
 - `body`:
-  1. "A literature assistant answers biomedical questions such as *\"{example.question}\"* from `{dataset.corpus_size}` PubMed abstracts. The first version embeds the question with bge-m3, takes the 10 nearest abstracts by cosine similarity in pgvector, and sends the top 5 to the model."
-  2. "It finds **{vector_only.recall_at_10}** of the relevant abstracts in its top 10, and the first relevant hit lands at MRR **{vector_only.mrr_at_10}**. The answers read well: faithfulness is {vector_only.faithfulness}. Against the BioASQ reference answers, answer correctness is **{vector_only.answer_correctness}**."
+  1. "A literature assistant answers biomedical questions such as *\"{example.question}\"* from `{dataset.corpus_size}` PubMed abstracts. The first version embeds the question with qwen3-embedding-8b, takes the 10 nearest abstracts by cosine similarity in pgvector, and sends the top 5 to the model."
+  2. "It finds **{vector_only.recall_at_10}** of the relevant abstracts in its top 10, and the first relevant hit lands at MRR **{vector_only.mrr}**. The answers read well: faithfulness is {vector_only.faithfulness}. Against the BioASQ reference answers, answer correctness is **{vector_only.answer_correctness}**."
 - `callout` (insight): "Faithfulness only says the answer matches the context it was given. It cannot see the abstracts retrieval never returned. That is why it is measured next to recall and answer correctness."
-- `changes`: add "bge-m3 embeddings, 1,024 dims" · add "pgvector exact cosine top-10" · add "Top 5 abstracts sent to the LLM"
+- `changes`: add "qwen3-embedding-8b embeddings, 1,024 dims" · add "pgvector exact cosine top-10" · add "Top 5 abstracts sent to the LLM"
 - `code` (python, caption "Naive retrieval: one embedding, one nearest-neighbour query"):
   ```python
   async def retrieve(question: str, ctx: RunContext, k: int = 10) -> list[Passage]:
@@ -57,7 +57,7 @@ Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence`
       return [Passage(pmid=r["id"], text=r["text"]) for r in rows]
 
   context = "\n\n".join(f"[{i}] {p.text}" for i, p in enumerate(top10[:5], 1))
-  answer = await ctx.llm.complete(role="generator", messages=render(question, context))
+  answer = await ctx.chat("generator", render(question, context))
   ```
 - `in_production`: []
 - Scene: all catalogue entities except `bm25`, `reranker`. Statuses: `user, app, retriever, embedder, vector, llm` active; `judge` idle. Badges: `vector` → `recall@10 {vector_only.recall_at_10}` (info). `retriever.sublabel` = "vector top-10".
@@ -148,9 +148,9 @@ Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence`
 - `short`: "Rerank" · `title`: "Rerank: read the question and the abstract together"
 - `body`:
   1. "Fusion gets relevant abstracts into the top 30; it does not order them well. A **cross-encoder** (bge-reranker-base, self-hosted on CPU) reads each question–abstract pair jointly, scores it, and reorders the 30 candidates. Only the new top 5 reach the model."
-  2. "MRR goes from {hybrid_rrf.mrr_at_10} to **{hybrid_rerank.mrr_at_10}**, recall@10 to {hybrid_rerank.recall_at_10}. With better context, answer correctness moves from {vector_only.answer_correctness} (naive) to **{hybrid_rerank.answer_correctness}**, and faithfulness reads {hybrid_rerank.faithfulness}. The price is retrieval latency: p50 {hybrid_rerank.retrieval_p50_ms}, end to end {hybrid_rerank.latency_p50_ms}."
+  2. "MRR goes from {hybrid_rrf.mrr} to **{hybrid_rerank.mrr}**, recall@10 to {hybrid_rerank.recall_at_10}. With better context, answer correctness moves from {vector_only.answer_correctness} (naive) to **{hybrid_rerank.answer_correctness}**, and faithfulness reads {hybrid_rerank.faithfulness}. The price is retrieval latency: p50 {hybrid_rerank.retrieval_p50_ms}, end to end {hybrid_rerank.latency_p50_ms}."
 - `callout` (tip): "Retrieve wide, rerank narrow. Bi-encoders and BM25 are for recall; the cross-encoder is for precision at the top of the list."
-- `changes`: add "Cross-encoder rerank of the RRF top 30" · update "Top 5 after rerank sent to the LLM" · update "MRR {hybrid_rrf.mrr_at_10} to {hybrid_rerank.mrr_at_10}"
+- `changes`: add "Cross-encoder rerank of the RRF top 30" · update "Top 5 after rerank sent to the LLM" · update "MRR {hybrid_rrf.mrr} to {hybrid_rerank.mrr}"
 - `code` (python, caption "Rerank through the gateway's /rerank route"):
   ```python
   async def rerank(question: str, candidates: list[Passage], ctx: RunContext, top_n: int = 10):
@@ -165,7 +165,7 @@ Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence`
   ```
 - `in_production`:
   - "Managed semantic rankers and self-hosted cross-encoders behaved the same way in production: large gains in the order of the first few results, near-zero gain in recall, and latency that grows linearly with the number of candidates. Teams that capped reranking at a few dozen candidates kept the ranking gains without a visible latency regression."
-- Scene: `reranker` enters active with badge `MRR {hybrid_rerank.mrr_at_10}` (good); group `hybrid` gains `reranker`. `retriever.sublabel` = "RRF → rerank". `llm`, `judge` active; badge on `llm`: `correct {hybrid_rerank.answer_correctness}` (good).
+- Scene: `reranker` enters active with badge `MRR {hybrid_rerank.mrr}` (good); group `hybrid` gains `reranker`. `retriever.sublabel` = "RRF → rerank". `llm`, `judge` active; badge on `llm`: `correct {hybrid_rerank.answer_correctness}` (good).
   Flows: `user→app` · `app→retriever` · [`retriever→embedder`, `retriever→bm25`] · [`embedder→retriever`, `bm25→retriever`] · `retriever→vector` · `vector→retriever` · `retriever→reranker` (label "30 candidates", `duration_ms` = measured rerank call p50) · `reranker→retriever` (response, label "reordered") · `retriever→app` · `app→llm` (label "question + top 5") · `llm→app` (response, payload real answer excerpt) · [`app→user` (response), `app→judge` (event)].
 - Hypothesis: MRR +0.05–0.15 over RRF; answer correctness +3–10 pp over naive; retrieval p50 +300–1,500 ms on CPU (30 pairs × ≤ 512 tokens).
 
@@ -187,7 +187,7 @@ Flow conventions: built with `authoring.sequence(...)`; a list inside `sequence`
 
 - `short`: "Recap" · `title`: "Recap: what each layer bought"
 - `body`:
-  1. "**BM25** recovers exact-term questions that embeddings blur. **RRF** combines both rankings without calibrating scores, raising recall@10 from {vector_only.recall_at_10} to {hybrid_rrf.recall_at_10}. A **cross-encoder** on the top 30 orders the list, taking MRR from {vector_only.mrr_at_10} to {hybrid_rerank.mrr_at_10}."
+  1. "**BM25** recovers exact-term questions that embeddings blur. **RRF** combines both rankings without calibrating scores, raising recall@10 from {vector_only.recall_at_10} to {hybrid_rrf.recall_at_10}. A **cross-encoder** on the top 30 orders the list, taking MRR from {vector_only.mrr} to {hybrid_rerank.mrr}."
   2. "End to end, answer correctness went from {vector_only.answer_correctness} to {hybrid_rerank.answer_correctness}. The cost is latency, not money: cost per 1k questions is {vector_only.cost_per_1k_usd} vs {hybrid_rerank.cost_per_1k_usd}, while end-to-end p50 went from {vector_only.latency_p50_ms} to {hybrid_rerank.latency_p50_ms} because the reranker runs on CPU."
 - `callout` (insight): "Measure retrieval and answers on the same questions. Recall told us which layer helped; answer correctness told us whether users would notice."
 - `changes`: []

@@ -1,9 +1,9 @@
 # Scenarios: Lesson `structured-outputs-tool-calling`
 
 ## Scenario 1: A reader steps through the lesson and every number is measured
-**Given:** `lessons/structured-outputs-tool-calling.json` was exported from a complete live run on 120 BFCL v3 questions from a clean tree.
+**Given:** `lessons/structured-outputs-tool-calling.json` was exported from a complete live run on 100 BFCL v3 questions from a clean tree.
 **When:** The reader opens the lesson and moves from "Prompt & pray" to "Recap".
-**Then:** Each step shows the seven chips. Every value equals the lab's measurement for that step's variant. The provenance shows BFCL v3 (Apache-2.0, pinned revision), sample size 120, the upstream model ids `deepseek-v4.1-flash` and `bge-m3`, and `placeholder: false`.
+**Then:** Each step shows the seven chips. Every value equals the lab's measurement for that step's variant. The provenance shows BFCL v3 (Apache-2.0, pinned revision), sample size 100, the upstream model ids `deepseek-v4.1-flash` and `qwen3-embedding-8b`, and `placeholder: false`.
 
 ### Acceptance Criteria
 - [ ] `lab export` reports no E1–E12 issue; the file passes `lesson-contract check`.
@@ -67,9 +67,9 @@
 - [ ] No claim is made on accuracy differences between tool counts.
 
 ## Scenario 8: The run stays within budget
-**Given:** `LAB_MAX_USD=0.50`, current OpenCode prices in `pricing.toml` (`deepseek-v4.1-flash` 0.12 / 0.0024 / 0.48, `bge-m3` 0.01 per 1M).
+**Given:** `LAB_MAX_USD=0.50`, OpenCode Go list prices in `pricing.toml` (`deepseek-v4.1-flash` 0.15 / 0.003 / 0.60, `qwen3-embedding-8b` 0.01 per 1M).
 **When:** `lab estimate structured-outputs-tool-calling` runs.
-**Then:** The estimate × 1.5 is ≤ $0.50 at n = 120, or the operator lowers n (n = 80 at list prices) before `lab run`.
+**Then:** The estimate × 1.5 is ≤ $0.50 at n = 100, or the operator lowers n (n = 80) before `lab run`.
 
 ### Acceptance Criteria
 - [ ] Estimate printed per variant; total ≤ $0.33 before the safety factor.
