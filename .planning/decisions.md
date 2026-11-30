@@ -9,7 +9,7 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
   | Alias | Upstream model id | Use |
   |---|---|---|
   | `chat-small` | `deepseek-v4.1-flash` | default generator for every lesson |
-  | `chat-small-backup` | `muse-wonder-1.0` | fallback target (lesson 8), second open model for comparisons |
+  | `chat-small-backup` | `glm-5.3-flash` | fallback target (lesson 8), second open model for comparisons (replaced `muse-wonder-1.0`, ~33x pricier input) |
   | `chat-large` | `kimi-k3.1-pro` | only for genuinely complex steps (agents, supervisor, capstone) |
   | `chat-large-backup` | `gpt-6-luna` | fallback for `chat-large` |
   | `judge` | `gpt-6-luna` | LLM-as-judge, Ragas/DeepEval (different family from the generators) |
@@ -18,9 +18,9 @@ Binding decisions that reconcile `.planning/lesson-contract`, `.planning/infra`,
   | `chat-resilient`, `demo-broken-primary` | as in the infra plan, on top of `chat-small` | lesson 8 only |
 
   Model ids stay in `infra/litellm/config.yaml` and `lab` config only. `pricing.toml` must carry the real OpenCode prices for these ids.
-- **Budget:** hard cap **US$ 5 total** across all lesson runs to start. Default per-lesson cap US$ 0.50 (`--max-usd`). Small samples are fine; the methodology must state sample sizes honestly. The budget guard is mandatory.
+- **Budget:** hard cap **US$ 5 total** across all lesson runs to start. Default per-lesson cap US$ 0.50 (`--max-usd`). Small samples are fine; the methodology must state sample sizes honestly. The budget guard is mandatory. The user also sets a US$ 5 spend limit in the OpenCode console as a backstop.
 - **Visual identity:** "Trace" design system from `.planning/site/design.md` approved. Default theme follows the system preference.
-- **Hosting:** `*.vercel.app`. The user runs `vercel login`; the orchestrator creates the project via CLI. No analytics.
+- **Hosting:** Vercel project `applied-ai-step-by-step` (`applied-ai-step-by-step.vercel.app`). The user runs `vercel login`; the orchestrator creates the project via CLI. No analytics.
 - **License:** MIT for everything (code and content). Add `LICENSE`.
 - **Author block:** Fabrício Rosa, GitHub https://github.com/fsrosa, LinkedIn https://www.linkedin.com/in/f-rosa. Repo is public.
 - **Launch:** the system is done when all 9 lessons are `ready` with real measured numbers and the site is deployed.
