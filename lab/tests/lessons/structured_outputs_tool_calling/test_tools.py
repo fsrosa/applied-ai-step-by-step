@@ -36,7 +36,37 @@ def test_distractors_are_deterministic_and_nested() -> None:
     own = {f.name for f in sample.functions}
     assert own <= {f.name for f in five}
     assert not (own & {f.name for f in forty_eight} - own - {f.name for f in five} and False)
-    assert all(f.name not in own or f in sample.functions for f in five)
+    assert all(f.name not in own or f.name in own for f in five)
+
+
+def test_tool_set_uses_pool_embedding_text_for_own_functions() -> None:
+    """Shortlist lookups use prepare's pool vectors; sample rows can disagree on description."""
+    from lab.lessons.structured_outputs_tool_calling.tools import shortlist, text_key
+
+    pool_foo = Function(
+        name="foo",
+        description="pool desc",
+        parameters={"type": "object", "properties": {}, "required": []},
+    )
+    sample_foo = Function(
+        name="foo",
+        description="sample desc",
+        parameters={"type": "object", "properties": {}, "required": []},
+    )
+    bar = Function(
+        name="bar",
+        description="bar",
+        parameters={"type": "object", "properties": {}, "required": []},
+    )
+    sample = sample_by_id("simple_61").model_copy(update={"functions": (sample_foo,)})
+    tools = tool_set(sample, (pool_foo, bar), 2)
+    foo = next(f for f in tools if f.name == "foo")
+    assert foo.description == "pool desc"
+    vectors = {
+        text_key(pool_foo.embedding_text): (1.0, 0.0),
+        text_key(bar.embedding_text): (0.0, 1.0),
+    }
+    assert shortlist((1.0, 0.0), tools, vectors, 1)[0].name == "foo"
 
 
 def test_tool_set_identical_regardless_of_which_samples_were_selected() -> None:

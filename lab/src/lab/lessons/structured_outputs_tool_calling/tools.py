@@ -26,8 +26,13 @@ def distractors(sample: BfclSample, pool: Sequence[Function], k: int, seed: int)
 
 
 def tool_set(sample: BfclSample, pool: Sequence[Function], size: int) -> list[Function]:
-    """The sample's own functions padded with distractors to `size`, in a seeded order."""
-    own = list(sample.functions)
+    """The sample's own functions padded with distractors to `size`, in a seeded order.
+
+    Own functions are resolved through `pool` by name so their `embedding_text` matches the
+    vectors `prepare` cached (the pool keeps the first definition of each name).
+    """
+    by_name = {f.name: f for f in pool}
+    own = [by_name.get(f.name, f) for f in sample.functions]
     tools = own + distractors(sample, pool, size - len(own), TOOLSET_SEED)
     random.Random(f"{TOOLSET_SEED}:order:{sample.id}:{size}").shuffle(tools)
     check_mangling(f.name for f in tools)
