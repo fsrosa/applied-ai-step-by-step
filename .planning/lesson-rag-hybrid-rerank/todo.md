@@ -8,11 +8,11 @@
 - [x] Prices for `deepseek-v4.1-flash`, `gpt-6-luna`, `qwen3-embedding-8b` are already in `lab/config/pricing.toml`.
 
 ## Implementation Steps (Inside-Out)
-- [ ] 1. Layer 1 derivers + unit tests: `retrieval/fusion.py` (RRF), `retrieval/tokenize.py` (BM25 tokens), `text.py` (df table, rare terms), `dataset.py` parsing + corpus construction, `prompts.py`, `scoring.py`, `slices.py`, `metrics.py` (`only_if_generated`).
-- [ ] 2. Commit the 10-question BioASQ fixture subset + `ATTRIBUTION.md`; scoring and rare-term tests run on it.
-- [ ] 3. Layer 2: `prepare.py` (embed + upsert 6,081 abstracts with exact-search collection, build BM25, df table; artifact cache), `variants.py` (5 variants, `ctx.stage("retrieval")`, concurrent legs, judge inside `ctx.unmeasured()`), `judge.py` (Ragas faithfulness + pinned answer metric via judge role), `__init__.py` (`LESSON`), registry entry.
-- [ ] 4. `scenes.py` (7 pure scene builders from narrative.md, measured badges/payloads) and `narrative.py` (`build_lesson`, `CLAIMS` C1–C8).
-- [ ] 5. Lesson tests: `build_lesson` on a recorded results fixture validates; claims hold on the fixture; no numeric literal in prose/badges (numbers traced to `results`).
+- [x] 1. Layer 1 derivers + unit tests: `fusion.py` (RRF), `text.py` (BM25 tokens + df + rare terms), `dataset.py` parsing + corpus construction, `prompts.py`, `scoring.py`, `slices.py`, `metrics.py` (`only_if_generated`). (Shared `lab/retrieval/` EXT-18 not present; lesson-local copies kept.)
+- [x] 2. Commit the 10-question BioASQ fixture subset + `ATTRIBUTION.md`; scoring and rare-term tests run on it.
+- [x] 3. Layer 2: `prepare.py` (embed + upsert, BM25, df; artifact cache), `variants.py` (5 variants, stage/unmeasured), `judge.py` (Ragas Faithfulness + **FactualCorrectness**), `__init__.py` (`LESSON`), registry entry.
+- [x] 4. `scenes.py` (7 pure scene builders) and `narrative.py` (`build_lesson`, `CLAIMS` C1–C8).
+- [x] 5. Lesson tests: `build_lesson` on recorded results fixture validates; claims hold; prose/badge numbers traced to `results`.
 
 ## Live Run (budgeted)
 - [ ] `lab doctor` (gateway, aliases, pricing, TEI, pgvector).

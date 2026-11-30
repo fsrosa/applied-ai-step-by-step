@@ -1,0 +1,37 @@
+{
+  "1909.00025": {
+    "section_name": [
+      "Introduction",
+      "Method",
+      "Results"
+    ],
+    "paragraphs": [
+      [
+        "Bidirectional Encoder Representations from Transformers (BERT) is proposed.",
+        "Prior work used left-to-right language models."
+      ],
+      [
+        "We fine-tune BERT on the task. The loss is defined as INLINEFORM0 plus the regulariser BIBREF3 on the encoder outputs.",
+        "We use a Transformer encoder with 12 layers."
+      ],
+      [
+        "FLOAT SELECTED: Table 2: Ablation on the development set.",
+        "Removing the next-sentence objective drops F1 by 3 points on the development set."
+      ]
+    ]
+  },
+  "1706.03762": {
+    "section_name": [
+      "Introduction",
+      "Model"
+    ],
+    "paragraphs": [
+      [
+        "The dominant sequence transduction models are based on complex recurrent networks."
+      ],
+      [
+        "The Transformer relies entirely on attention mechanisms."
+      ]
+    ]
+  }
+}

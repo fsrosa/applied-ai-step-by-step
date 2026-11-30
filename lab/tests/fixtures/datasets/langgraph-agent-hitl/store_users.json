@@ -1,0 +1,19 @@
+{
+  "sara_doe_496": {
+    "name": {"first_name": "Sara", "last_name": "Doe"},
+    "address": {
+      "address1": "123 Main St",
+      "address2": "",
+      "city": "San Francisco",
+      "state": "CA",
+      "country": "USA",
+      "zip": "94105"
+    },
+    "email": "sara.doe@example.com",
+    "payment_methods": {
+      "gift_card_0000001": {"source": "gift_card", "balance": 100.0},
+      "credit_card_0000001": {"source": "credit_card", "brand": "visa", "last_four": "1234"}
+    },
+    "orders": ["#W0000001", "#W0000002"]
+  }
+}

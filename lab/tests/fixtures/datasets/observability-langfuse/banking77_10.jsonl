@@ -1,0 +1,10 @@
+{"text": "I still have not received my new card, I ordered over a week ago.", "label": "card_arrival"}
+{"text": "How do I activate my new card?", "label": "activate_my_card"}
+{"text": "Why is my refund not showing up?", "label": "Refund_not_showing_up"}
+{"text": "Was my card payment reverted?", "label": "reverted_card_payment?"}
+{"text": "I need to change my PIN.", "label": "change_pin"}
+{"text": "My transfer failed yesterday.", "label": "failed_transfer"}
+{"text": "Can I top up by bank transfer?", "label": "top_up_by_bank_transfer_charge"}
+{"text": "I lost my phone with the app.", "label": "lost_or_stolen_phone"}
+{"text": "What exchange rate will I get?", "label": "exchange_rate"}
+{"text": "Please terminate my account.", "label": "terminate_account"}

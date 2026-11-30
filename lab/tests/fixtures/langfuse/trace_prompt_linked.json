@@ -1,0 +1,46 @@
+[
+  {
+    "id": "root",
+    "type": "SPAN",
+    "name": "observability-langfuse/v2_managed",
+    "latency": 2.4
+  },
+  {
+    "id": "c1",
+    "type": "SPAN",
+    "name": "classify",
+    "latency": 1.7
+  },
+  {
+    "id": "v1",
+    "type": "SPAN",
+    "name": "validate",
+    "latency": 0.01
+  },
+  {
+    "id": "d1",
+    "type": "SPAN",
+    "name": "draft",
+    "latency": 0.65
+  },
+  {
+    "id": "g1",
+    "type": "GENERATION",
+    "name": "classifier",
+    "parentObservationId": "c1",
+    "usage": {"input": 800, "output": 90},
+    "totalCost": 0.00017,
+    "promptName": "banking77-intent-classifier",
+    "promptVersion": 2
+  },
+  {
+    "id": "g2",
+    "type": "GENERATION",
+    "name": "drafter",
+    "parentObservationId": "d1",
+    "usage": {"input": 140, "output": 70},
+    "totalCost": 0.00006,
+    "promptName": "banking77-reply-drafter",
+    "promptVersion": 1
+  }
+]

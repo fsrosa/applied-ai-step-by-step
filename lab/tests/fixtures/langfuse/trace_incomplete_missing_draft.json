@@ -1,0 +1,27 @@
+[
+  {
+    "id": "root",
+    "type": "SPAN",
+    "name": "observability-langfuse/v2_traced",
+    "latency": 1.5
+  },
+  {
+    "id": "c1",
+    "type": "SPAN",
+    "name": "classify",
+    "latency": 1.4
+  },
+  {
+    "id": "v1",
+    "type": "SPAN",
+    "name": "validate",
+    "latency": 0.01
+  },
+  {
+    "id": "g1",
+    "type": "GENERATION",
+    "name": "classifier",
+    "usage": {"input": 800, "output": 90},
+    "totalCost": 0.00017
+  }
+]

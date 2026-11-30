@@ -1,0 +1,16 @@
+[
+  {
+    "id": "g1",
+    "type": "GENERATION",
+    "name": "litellm-completion",
+    "usage": {"input": 800, "output": 90},
+    "totalCost": 0.00017
+  },
+  {
+    "id": "g2",
+    "type": "GENERATION",
+    "name": "litellm-completion",
+    "usage": {"input": 140, "output": 70},
+    "totalCost": 0.00006
+  }
+]

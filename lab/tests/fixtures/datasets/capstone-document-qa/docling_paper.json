@@ -1,0 +1,93 @@
+{
+  "pages": {
+    "1": {},
+    "2": {}
+  },
+  "texts": [
+    {
+      "text": "1 Introduction",
+      "label": "section_header",
+      "level": 1,
+      "prov": [
+        {
+          "page_no": 1
+        }
+      ]
+    },
+    {
+      "text": "Bidirectional Encoder Representations from Transformers (BERT) is proposed.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 1
+        }
+      ]
+    },
+    {
+      "text": "Prior work used left-to-right language models.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 1
+        }
+      ]
+    },
+    {
+      "text": "2 Method",
+      "label": "section_header",
+      "level": 1,
+      "prov": [
+        {
+          "page_no": 1
+        }
+      ]
+    },
+    {
+      "text": "We fine-tune BERT on the task. The loss is defined as cross-entropy plus the regulariser on the encoder outputs.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 1
+        }
+      ]
+    },
+    {
+      "text": "We use a Transformer encoder with 12 layers.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 2
+        }
+      ]
+    },
+    {
+      "text": "3 Results",
+      "label": "section_header",
+      "level": 1,
+      "prov": [
+        {
+          "page_no": 2
+        }
+      ]
+    },
+    {
+      "text": "Table 2: Ablation on the development set.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 2
+        }
+      ]
+    },
+    {
+      "text": "Removing the next-sentence objective drops F1 by 3 points on the development set.",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 2
+        }
+      ]
+    }
+  ],
+  "tables": []
+}

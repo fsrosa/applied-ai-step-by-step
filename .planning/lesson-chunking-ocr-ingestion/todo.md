@@ -2,7 +2,7 @@
 
 ## Preparation
 - [x] Grilled in wave 2 (`.planning/review-wave2.md`); spec §12 resolved; `state: confirmed`.
-- [ ] Lab extensions merged (`.planning/lab-extensions/`): blocking EXT-24, EXT-1, EXT-8, EXT-13, EXT-14; also EXT-9, EXT-18, EXT-19, EXT-21 `docs`. Contract CR-C1 (doc only).
+- [x] Lab extensions merged (`.planning/lab-extensions/`): blocking EXT-24, EXT-1, EXT-8, EXT-13, EXT-14; also EXT-9, EXT-18, EXT-19, EXT-21 `docs`. Contract CR-C1 (doc only).
 - [ ] Infra extensions merged (`.planning/infra-extensions/`): INF-3 (`docling` under profile `ocr`, `make ocr-up/ocr-down` stopping and restoring Langfuse and TEI, `DOCLING_URL`, `docling.health`).
 - [ ] User action (decisions): Docker Desktop memory ≥ 10 GiB.
 - [ ] Pre-flight (infra P4): start docling-serve, confirm the RapidOCR engine id, the layout model id and that `page_range` works for one page; convert `AFD-091005-062.pdf` (layout JSON + forced OCR text) and save as fixtures.
@@ -11,10 +11,10 @@
 - [ ] Verify 0-based `page_number_in_doc` aligns with pypdf page indices on 3 documents.
 
 ## Implementation Steps (Inside-Out)
-- [ ] 1. Layer 1 + unit tests: `retrieval/chunking.py` (fixed, recursive, section, table split; EXT-18), `pages.py` (OCR routing, running headers, CER), `docling_model.py` (JSON → layout items), `dataset.py` (eligibility, subset extension rule), `scoring.py` (copies `IngestFacts` into scores), `metrics.py`.
-- [ ] 2. Fixtures: `AFD-091005-062.pdf`, its queries/qrels rows, Docling JSON, `ATTRIBUTION.md`.
-- [ ] 3. Layer 2: `documents.py` (`DocumentRef`s for `lab convert`, selection-independent), `ingest.py` (lesson-level `prepare`: cached conversions → chunk (timed with `pctx.clock`) → embed → upsert into exact collections; `IngestFacts` per variant), `variants.py` (6 variants), `__init__.py` (`LESSON` with `documents=`), registry.
-- [ ] 4. `scenes.py` (8 builders) and `narrative.py` (`build_lesson`, claims C1–C6); `build_lesson` test on recorded results whose records carry `IngestFacts`.
+- [x] 1. Layer 1 + unit tests: page-aware chunkers (on EXT-18), `pages.py`, `docling_model.py`, `dataset.py`, `scoring.py`, `metrics.py`.
+- [x] 2. Fixtures: `AFD-091005-062.pdf`, its queries/qrels rows, Docling JSON, `ATTRIBUTION.md`.
+- [x] 3. Layer 2: `documents.py`, `ingest.py`, `variants.py`, `__init__.py` (`LESSON` with `documents=`), registry.
+- [x] 4. `scenes.py` (8 builders) and `narrative.py` (`build_lesson`, claims C1–C6); `build_lesson` test on recorded results whose records carry `IngestFacts`.
 
 ## Live Run
 - [ ] `make ocr-up`; `lab convert chunking-ocr-ingestion` (≈ 30–90 min CPU, once); `make ocr-down`.
@@ -23,6 +23,7 @@
 - [ ] `lab publish chunking-ocr-ingestion` (human decision).
 
 ## Verification & Polish
-- [ ] `make lab-check`, `make contract-check`.
+- [x] Lesson unit/fake tests green (`pytest tests/lessons/chunking_ocr_ingestion/` — 26 passed).
+- [ ] `make lab-check`, `make contract-check` (after live export).
 - [ ] Verify all scenarios in scenarios.md.
 - [ ] Run `/review-wap`.

@@ -82,3 +82,13 @@ reasoning = "off"
 # generator_large = "chat-large-backup"
 [lessons.structured-outputs-tool-calling.roles]
 generator = "chat-small"
+
+[lessons.observability-langfuse.roles]
+classifier = "chat-small"
+drafter = "chat-small"
+
+[lessons.production-gateway.roles]
+generator = "chat-resilient"
+broken = "demo-broken-primary"
+slow = "demo-slow-primary"
+guard = "chat-small"

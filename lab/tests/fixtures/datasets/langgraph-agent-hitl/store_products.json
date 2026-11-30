@@ -1,0 +1,26 @@
+{
+  "6086499569": {
+    "product_id": "6086499569",
+    "name": "Mechanical Keyboard",
+    "variants": {
+      "1008292230": {
+        "item_id": "1008292230",
+        "price": 49.99,
+        "available": true,
+        "options": {"color": "black", "switch": "linear"}
+      },
+      "1008292231": {
+        "item_id": "1008292231",
+        "price": 59.99,
+        "available": true,
+        "options": {"color": "blue", "switch": "clicky"}
+      },
+      "1008292232": {
+        "item_id": "1008292232",
+        "price": 54.99,
+        "available": true,
+        "options": {"color": "red", "switch": "tactile"}
+      }
+    }
+  }
+}
