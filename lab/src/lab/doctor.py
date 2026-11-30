@@ -28,6 +28,7 @@ from lab.domain.cost import call_cost, price_of
 from lab.domain.datasets import source_key
 from lab.domain.models import upstream_id
 from lab.domain.types import ChatRequest, Message, SpendEntry, Usage
+from lab.lesson_api import dataset_infos
 from lab.lessons import EXAMPLES, REGISTRY
 from lab.orchestration.context import merge_extras
 from lab.ports import GATEWAY_SESSION, SpendLedger, TransportError
@@ -91,19 +92,20 @@ def _local(s: Settings, r: DoctorReport) -> None:
         r.add("git", "ok", f"clean at {head[:7]}")
     locked = TomlDatasetLock(s.paths.datasets_lock).read()
     for lesson in [*REGISTRY.values(), *EXAMPLES.values()]:
-        info = lesson.dataset.info
-        if not info.files:
+        infos = [i for i in dataset_infos(lesson.dataset) if i.files]
+        if not infos:
             r.add(f"dataset {lesson.id}", "ok", "inline dataset")
             continue
-        entry = locked.get(source_key(info.hf_repo, info.url))
-        ok = entry is not None and entry.revision == info.revision
-        r.add(
-            f"dataset {lesson.id}",
-            "ok" if ok else "warn",
-            f"locked at {info.revision[:12]}"
-            if ok
-            else f"not locked: run `lab datasets lock {lesson.id}`",
-        )
+        for n, info in enumerate(infos):
+            entry = locked.get(source_key(info.hf_repo, info.url))
+            ok = entry is not None and entry.revision == info.revision
+            r.add(
+                f"dataset {lesson.id}" + (f" ({info.name})" if n else ""),
+                "ok" if ok else "warn",
+                f"locked at {info.revision[:12]}"
+                if ok
+                else f"not locked: run `lab datasets lock {lesson.id}`",
+            )
     if s.env.opencode_api_key:
         r.add(
             "provider key", "ok", "OPENCODE_API_KEY is set (gateway; the lab reads /v1/usage only)"

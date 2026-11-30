@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -9,10 +10,12 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from lab.adapters.clock import SystemClock
 from lab.domain.datasets import SourceMeta
 
 if TYPE_CHECKING:
     from lab.lesson_api import DatasetInfo
+    from lab.ports import Clock
 
 
 class HuggingFaceFiles:
@@ -57,10 +60,25 @@ class HuggingFaceFiles:
 
 
 class HttpFiles:
-    """Non-Hub sources: one URL per file; the license is the lesson's declaration."""
+    """Non-Hub sources: one URL per file; the license is the lesson's declaration. Downloads
+    are sequential, at least `min_interval_s` apart, with `user_agent` when the host asks."""
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        min_interval_s: float = 0.0,
+        user_agent: str | None = None,
+        clock: Clock | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self._cache = cache_dir
+        self._interval_ms = min_interval_s * 1000
+        self._headers = {"User-Agent": user_agent} if user_agent else {}
+        self._clock: Clock = clock or SystemClock()
+        self._transport = transport
+        self._turn = asyncio.Lock()
+        self._last_ms: float | None = None
 
     async def meta(self, info: DatasetInfo) -> SourceMeta:
         return SourceMeta(license=info.license, revision=info.revision)
@@ -73,8 +91,21 @@ class HttpFiles:
         if offline:
             raise FileNotFoundError(f"{filename} is not cached; run `lab datasets fetch`")
         target.parent.mkdir(parents=True, exist_ok=True)
-        async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
-            resp = await client.get(filename)
+        async with self._turn:
+            if self._last_ms is not None:
+                wait_ms = self._last_ms + self._interval_ms - self._clock.monotonic_ms()
+                if wait_ms > 0:
+                    await self._clock.sleep(wait_ms / 1000)
+            try:
+                async with httpx.AsyncClient(
+                    timeout=120,
+                    follow_redirects=True,
+                    headers=self._headers,
+                    transport=self._transport,
+                ) as client:
+                    resp = await client.get(filename)
+            finally:
+                self._last_ms = self._clock.monotonic_ms()
             resp.raise_for_status()
         tmp = target.with_suffix(".part")
         tmp.write_bytes(resp.content)
@@ -102,11 +133,19 @@ class DatasetSources:
     """Routes by source: the Hub when the lesson names an `hf_repo`, otherwise HTTPS."""
 
     def __init__(self, cache_dir: Path, hf_token: str | None = None) -> None:
+        self._cache = cache_dir
         self._hf = HuggingFaceFiles(cache_dir / "hf", hf_token)
-        self._http = HttpFiles(cache_dir)
+        self._http: dict[tuple[float, str | None], HttpFiles] = {}
 
     def _pick(self, info: DatasetInfo) -> HuggingFaceFiles | HttpFiles:
-        return self._hf if info.hf_repo else self._http
+        if info.hf_repo:
+            return self._hf
+        policy = (info.min_interval_s, info.user_agent)
+        if policy not in self._http:
+            self._http[policy] = HttpFiles(
+                self._cache, min_interval_s=policy[0], user_agent=policy[1]
+            )
+        return self._http[policy]
 
     async def meta(self, info: DatasetInfo) -> SourceMeta:
         return await self._pick(info).meta(info)

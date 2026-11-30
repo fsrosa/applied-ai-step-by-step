@@ -25,6 +25,7 @@ from lab.adapters.settings import Settings, load_settings
 from lab.adapters.spend_ledger import JsonlSpendLedger, RunLockedError
 from lab.domain.budget import ledger_total
 from lab.domain.issues import LabIssue
+from lab.lesson_api import dataset_infos
 from lab.lessons import EXAMPLES, REGISTRY, UnknownLessonError, is_example, resolve
 from lab.orchestration import datasets as ds
 from lab.orchestration.deps import ConfigError, plan_variants
@@ -417,23 +418,24 @@ def unpublish(lesson_id: LessonArg) -> None:
     _publish(lesson_id, "coming_soon")
 
 
-async def _dataset(action: str, lesson_id: str) -> None:
+async def _dataset(action: ds.DatasetAction, lesson_id: str) -> None:
     lesson = _lesson(lesson_id)
     s = state.settings()
-    info = lesson.dataset.info
-    if not info.files:
+    infos = [i for i in dataset_infos(lesson.dataset) if i.files]
+    if not infos:
         console.print(f"{lesson_id}: inline dataset, nothing to {action}")
         return
     sources = DatasetSources(state.overrides.cache(s) / "datasets", s.env.hf_token)
     lock = TomlDatasetLock(s.paths.datasets_lock)
-    fn = {"fetch": ds.fetch, "verify": ds.verify, "lock": ds.lock_dataset}[action]
     try:
-        rep = await fn(info, sources, lock)
+        async for rep in ds.for_each_dataset(action, infos, sources, lock):
+            for name, sha in sorted(rep.files.items()):
+                console.print(f"{sha[:12]}  {name}")
+            console.print(
+                f"{rep.source}: {action} ok" + ("" if rep.locked else " (not locked yet)")
+            )
     except (ds.DatasetError, FileNotFoundError) as exc:
         _fail(str(exc))
-    for name, sha in sorted(rep.files.items()):
-        console.print(f"{sha[:12]}  {name}")
-    console.print(f"{rep.source}: {action} ok" + ("" if rep.locked else " (not locked yet)"))
 
 
 @datasets_app.command("fetch")

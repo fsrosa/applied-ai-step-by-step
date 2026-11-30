@@ -188,6 +188,7 @@ class CallRecord(Record):
 class SampleRecord(Record):
     sample_id: str
     stratum: str = ""
+    dataset: str | None = None  # the sample's dataset when the source has `extra_infos`
     status: SampleStatus
     output: JSON = None
     scores: dict[str, ScoreValue] = Field(default_factory=dict)

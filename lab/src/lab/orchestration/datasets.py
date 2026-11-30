@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from lab.domain.datasets import (
     LockEntry,
@@ -111,6 +113,22 @@ async def lock_dataset(
     )
     lock.write(entries)
     return DatasetReport(_key(info), files, locked=True)
+
+
+type DatasetAction = Literal["fetch", "verify", "lock"]
+
+
+async def for_each_dataset(
+    action: DatasetAction,
+    infos: Sequence[DatasetInfo],
+    backend: DatasetSourceBackend,
+    lock: DatasetLock,
+) -> AsyncIterator[DatasetReport]:
+    """`lab datasets <action>` over a source's `info` and `extra_infos`: each is admitted,
+    downloaded and locked or verified on its own; the first failure stops."""
+    fn = {"fetch": fetch, "verify": verify, "lock": lock_dataset}[action]
+    for info in infos:
+        yield await fn(info, backend, lock)
 
 
 class VerifiedFetcher:

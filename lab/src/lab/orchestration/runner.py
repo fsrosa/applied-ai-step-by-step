@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import random
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -19,7 +19,7 @@ from lab.domain.budget import Abort, Proceed, budget_decision, project_spend
 from lab.domain.opencode_go import prepare_session, sample_session, warmup_session
 from lab.domain.provenance import NO_COMMIT
 from lab.domain.runs import mode_transition
-from lab.domain.sampling import select_sample
+from lab.domain.sampling import Selectable, select_per_stratum, select_sample
 from lab.domain.scheduling import interleave, sequential
 from lab.domain.surcharge import active_window, first_overlap
 from lab.domain.types import (
@@ -32,7 +32,7 @@ from lab.domain.types import (
 )
 from lab.domain.types import RunStatus as ManifestStatus
 from lab.domain.verification import transport_error_rate
-from lab.lesson_api import LessonModule
+from lab.lesson_api import LessonModule, dataset_infos, sample_dataset
 from lab.orchestration.context import (
     ArtifactCache,
     BudgetExceededError,
@@ -123,12 +123,27 @@ class RunRefusedError(RuntimeError):
     pass
 
 
+def select_lesson_sample[S: Selectable](
+    lesson: LessonModule[Any, Any, Any], samples: Sequence[S], n: int | None
+) -> list[S]:
+    """The seeded selection for `--sample n` (None: `default_sample`); per stratum when
+    `default_sample` is a mapping."""
+    if isinstance(lesson.default_sample, Mapping):
+        try:
+            return select_per_stratum(samples, lesson.default_sample, lesson.sample_seed, n)
+        except ValueError as exc:
+            raise ConfigError(f"lesson {lesson.id}: {exc}") from exc
+    size = n if n is not None else lesson.default_sample
+    return select_sample(samples, size, lesson.sample_seed, lesson.stratify)
+
+
 @dataclass
 class _Work:
     plan: VariantPlan
     samples: dict[str, Any]  # sample id -> sample, for this variant's remaining samples
     summary: VariantSummary
     positions: dict[str, int]  # sample id -> index in the selected prefix
+    selected_ids: list[str]  # this variant's share of the selection (its strata)
 
 
 async def run_lesson(
@@ -152,12 +167,16 @@ async def run_lesson(
         raise ConfigError(f"no price in pricing.toml for: {', '.join(unpriced)}")
 
     samples = await lesson.dataset.load(deps.fetcher)
-    n = opts.sample if opts.sample is not None else lesson.default_sample
-    selected = select_sample(samples, n, lesson.sample_seed, lesson.stratify)
-    selected_ids = [s.id for s in selected]
+    selected = select_lesson_sample(lesson, samples, opts.sample)
+    names = {i.name for i in dataset_infos(lesson.dataset)}
+    strays = sorted({d for s in selected if (d := sample_dataset(s)) and d not in names})
+    if strays:
+        raise ConfigError(f"lesson {lesson.id}: samples name unknown dataset(s): {strays}")
 
     works: list[_Work] = []
     for plan in plans:
+        mine = [s for s in selected if plan.strata is None or s.stratum in plan.strata]
+        selected_ids = [s.id for s in mine]
         existing = deps.store.load(plan.key)
         transition = mode_transition(
             existing[0].mode if existing else None, deps.mode, force=opts.force
@@ -171,14 +190,15 @@ async def run_lesson(
         works.append(
             _Work(
                 plan=plan,
-                samples={s.id: s for s in selected if s.id not in cached},
+                samples={s.id: s for s in mine if s.id not in cached},
                 summary=VariantSummary(
                     variant_id=plan.variant.id,
                     config_hash=plan.key.config_hash,
-                    selected=len(selected),
+                    selected=len(mine),
                     cached_before=len(cached & set(selected_ids)),
                 ),
                 positions={sid: i for i, sid in enumerate(selected_ids)},
+                selected_ids=selected_ids,
             )
         )
         works[-1].summary.status = transition
@@ -256,7 +276,7 @@ async def run_lesson(
     started = deps.clock.now()
     if not pending:
         for w in works:
-            _reselect(deps, w, selected_ids)
+            _reselect(deps, w)
             w.summary.status = "cached"
         summary.status = "up_to_date"
         return summary
@@ -283,7 +303,7 @@ async def run_lesson(
         for w in works:
             if w.summary.status == "reset":
                 deps.store.reset(w.plan.key)
-            _write_manifest(deps, w, selected_ids, stamp, "running", None)
+            _write_manifest(deps, w, stamp, "running", None)
 
         try:
             await _warmup(lesson.id, roles, metering, deps)
@@ -291,7 +311,14 @@ async def run_lesson(
             prepared = await _prepare(lesson, selected, pctx)
             async with _lifespan(lesson, pctx, prepared) as resources:
                 outcome = await _execute(
-                    lesson, works, selected_ids, roles, metering, deps, opts, resources
+                    lesson,
+                    works,
+                    [s.id for s in selected],
+                    roles,
+                    metering,
+                    deps,
+                    opts,
+                    resources,
                 )
         except ProviderQuotaExhausted as exc:
             outcome = _Outcome("aborted", str(exc))
@@ -299,11 +326,11 @@ async def run_lesson(
 
         for w in works:
             done = deps.store.cached_sample_ids(w.plan.key)
-            complete = all(s in done for s in selected_ids)
+            complete = all(s in done for s in w.selected_ids)
             status: ManifestStatus = "complete" if complete else "aborted"
             w.summary.status = status
             reason = None if complete else (outcome.reason or "interrupted")
-            _write_manifest(deps, w, selected_ids, stamp, status, reason)
+            _write_manifest(deps, w, stamp, status, reason)
         summary.spent_usd = budget.run_spent
         summary.ledger_total_usd = budget.ledger_total_at_start + (
             budget.run_spent if deps.mode == "live" else 0.0
@@ -328,7 +355,6 @@ class _Stamp:
 def _write_manifest(
     deps: Deps,
     w: _Work,
-    selected_ids: list[str],
     stamp: _Stamp,
     status: ManifestStatus,
     reason: str | None,
@@ -347,16 +373,17 @@ def _write_manifest(
             abort_reason=reason,
             pricing_version=deps.pricing.version,
             variant_source_digest=w.plan.digest,
-            sample_ids=selected_ids,
+            sample_ids=w.selected_ids,
             surcharge_window=stamp.surcharge,
         ),
     )
 
 
-def _reselect(deps: Deps, w: _Work, selected_ids: list[str]) -> None:
+def _reselect(deps: Deps, w: _Work) -> None:
     """Every selected sample is cached (e.g. the sample shrank): point the manifest at the new
     selection, keeping the provenance of the run that measured it."""
     existing = deps.store.load(w.plan.key)
+    selected_ids = w.selected_ids
     if existing is None or existing[0].sample_ids == selected_ids:
         return
     deps.store.write_manifest(
@@ -632,6 +659,7 @@ async def _run_item(
         record = SampleRecord(
             sample_id=sample.id,
             stratum=sample.stratum,
+            dataset=sample_dataset(sample),
             status=status,
             output=output,
             scores=scores,

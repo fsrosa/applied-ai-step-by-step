@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import random
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 
@@ -45,3 +45,24 @@ def select_sample[S: Selectable](
     if n < 0:
         raise ValueError("sample size must not be negative")
     return selection_order(samples, seed, stratify)[:n]
+
+
+def select_per_stratum[S: Selectable](
+    samples: Sequence[S], sizes: Mapping[str, int], seed: int, n: int | None = None
+) -> list[S]:
+    """A seeded prefix of each named stratum (`n`, when given, replaces every size), so the
+    prefix property holds per stratum. Strata the mapping does not name are not selected."""
+    quota = {name: size if n is None else n for name, size in sizes.items()}
+    if any(q < 0 for q in quota.values()):
+        raise ValueError("sample size must not be negative")
+    present = {s.stratum for s in samples}
+    missing = sorted(set(quota) - present)
+    if missing:
+        raise ValueError(f"no samples in stratum: {', '.join(missing)}")
+    taken: dict[str, int] = defaultdict(int)
+    out: list[S] = []
+    for s in selection_order(samples, seed, stratify=True):
+        if taken[s.stratum] < quota.get(s.stratum, 0):
+            taken[s.stratum] += 1
+            out.append(s)
+    return out

@@ -90,12 +90,31 @@ class DatasetInfo:
     hf_repo: str | None = None  # Hugging Face dataset repo id, when the source is the Hub
     files: tuple[str, ...] = ()  # files the loader reads (repo paths, or URLs for HTTP)
     license_override: str | None = None  # reviewed reason when card metadata disagrees
+    # Polite HTTP fetch (non-Hub sources): at least this long between requests, and the
+    # User-Agent the host asks for (arXiv: 3 s and a descriptive agent).
+    min_interval_s: float = 0.0
+    user_agent: str | None = None
 
 
 class DatasetSource[S: Sample](Protocol):
     @property
     def info(self) -> DatasetInfo: ...
     async def load(self, fetcher: DatasetFetcher) -> Sequence[S]: ...
+
+    # Optional: `extra_infos: Sequence[DatasetInfo]`, further datasets the loader reads (a second
+    # population, a corpus of files). Each is admitted, locked and listed in provenance; a sample
+    # names its own with an optional `dataset` attribute (default: `info.name`).
+
+
+def dataset_infos(source: DatasetSource[Any]) -> list[DatasetInfo]:
+    """`info` plus the optional `extra_infos`."""
+    return [source.info, *getattr(source, "extra_infos", ())]
+
+
+def sample_dataset(sample: Sample) -> str | None:
+    """The sample's dataset name; None means the source's primary `info`."""
+    name = getattr(sample, "dataset", None)
+    return name if isinstance(name, str) else None
 
 
 @dataclass(frozen=True)
@@ -227,7 +246,9 @@ class LessonModule[S: Sample, O: BaseModel, R]:
     id: str  # catalog/lesson id
     roles: frozenset[str]  # model roles used: {"generator", "embedder", "judge", ...}
     dataset: DatasetSource[S]
-    default_sample: int
+    # An int, or per-stratum sizes ({"traffic": 60, "guard_eval": 156}): a seeded prefix of each
+    # named stratum, `--sample n` applies per stratum, and `stratify` is then ignored.
+    default_sample: int | Mapping[str, int]
     sample_seed: int
     stratify: bool
     variants: Sequence[Variant[S, O, R]]
@@ -266,6 +287,17 @@ class LessonModule[S: Sample, O: BaseModel, R]:
                 raise ConfigError(f"lesson {self.id}: slice '{s.id}' names no strata")
         if len(set(slice_ids)) != len(slice_ids):
             raise ConfigError(f"lesson {self.id}: duplicate slice ids")
+        if isinstance(self.default_sample, Mapping):
+            for v in self.variants:
+                unknown = sorted((strata_of(v) or frozenset()) - set(self.default_sample))
+                if unknown:
+                    raise ConfigError(
+                        f"lesson {self.id}: variant '{v.id}' runs on strata outside"
+                        f" default_sample: {', '.join(unknown)}"
+                    )
+        names = [i.name for i in dataset_infos(self.dataset)]
+        if len(set(names)) != len(names):
+            raise ConfigError(f"lesson {self.id}: dataset names must be unique: {names}")
 
     def variant(self, variant_id: str) -> Variant[S, O, R]:
         for v in self.variants:

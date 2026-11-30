@@ -28,7 +28,7 @@ from lab.domain.verification import (
     staleness_issues,
     verify_measured_numbers,
 )
-from lab.lesson_api import LessonModule
+from lab.lesson_api import LessonModule, dataset_infos
 from lab.orchestration.deps import Deps, VariantPlan, plan_variants
 from lab.ports import ContractIO
 
@@ -97,19 +97,11 @@ def load_results(
         records = [r for r in parent.records if r.stratum in s.strata]
         variants[s.id] = _result(lesson, deps, s.id, parent.manifest, records)
     manifests = [m for _, m, _ in loaded.values()]
-    info = lesson.dataset.info
-    dataset = DatasetRef(
-        name=info.name,
-        url=info.url,
-        license=info.license,
-        subset=info.subset,
-        sample_size=max(v.sample_size for v in measured.values()),
-        revision=info.revision,
-    )
+    datasets = _datasets(lesson, measured)
     provenance = build_provenance(
         manifests,
         models_used([r for _, _, rs in loaded.values() for r in rs], manifests, lesson.roles),
-        [dataset],
+        datasets,
         [
             *_notes(lesson, measured, deps, opts, found),
             *(
@@ -154,6 +146,31 @@ def _result(
         manifest=manifest,
         records=records,
     )
+
+
+def _datasets(
+    lesson: LessonModule[Any, Any, Any], variants: dict[str, VariantResult]
+) -> list[DatasetRef]:
+    """Every dataset of the source; `sample_size` counts the distinct measured samples drawn
+    from it (0 for a corpus the loader only reads files from)."""
+    infos = dataset_infos(lesson.dataset)
+    primary = infos[0].name
+    used: dict[str, set[str]] = {i.name: set() for i in infos}
+    for v in variants.values():
+        for r in v.records:
+            if r.status == "ok":
+                used.setdefault(r.dataset or primary, set()).add(r.sample_id)
+    return [
+        DatasetRef(
+            name=i.name,
+            url=i.url,
+            license=i.license,
+            subset=i.subset,
+            sample_size=len(used[i.name]),
+            revision=i.revision,
+        )
+        for i in infos
+    ]
 
 
 def _notes(
