@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from lab.lesson_api import DatasetInfo
+from lab.lessons.capstone_document_qa import fake
 from lab.ports import DatasetFetcher
 
 TEST_FILE = "qasper/test/0000.parquet"
@@ -295,7 +296,13 @@ class QasperSource:
         questions = parse_rows(rows)
         paper_ids = set(candidate_papers(questions))
         # Keep answerable + unanswerable that share the 62-paper corpus.
-        return [q for q in questions if q.paper_id in paper_ids]
+        out = [q for q in questions if q.paper_id in paper_ids]
+        fake.remember(
+            (q.question, q.reference_answer, q.evidence)
+            for q in out
+            if q.stratum == "answerable" and q.reference_answer
+        )
+        return out
 
 
 SOURCE = QasperSource()

@@ -95,7 +95,7 @@
       "title": "The quickest paper Q&A prototype",
       "body": [
         "A reader opens an NLP paper and asks questions about it. The prototype extracts the PDF text layer, cuts it into 400-token windows, embeds them, and sends the 5 closest windows to DeepSeek V4.1 Flash with the question.",
-        "Across 80 questions about 62 papers, half of which the paper actually answers, answer correctness on the answerable half is **0%**. Median latency is 608 ms at $0.48 per 1,000 requests."
+        "Across 80 questions about 62 papers, half of which the paper actually answers, answer correctness on the answerable half is **25%**. Median latency is 584 ms at $0.48 per 1,000 requests."
       ],
       "callout": {
         "kind": "tip",
@@ -126,11 +126,11 @@
       },
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.0,
+        "answer_correctness": 0.25,
         "citation_accuracy": null,
         "abstention_accuracy": 0.5,
-        "latency_p50_ms": 607.8,
-        "cost_per_1k_usd": 0.483326,
+        "latency_p50_ms": 584.0,
+        "cost_per_1k_usd": 0.481631,
         "llm_calls_per_request": 1.0
       },
       "measurement": {
@@ -230,7 +230,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "correct 0%",
+                "text": "correct 25%",
                 "tone": "info"
               }
             ]
@@ -436,11 +436,11 @@
       "code": null,
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.0,
+        "answer_correctness": 0.25,
         "citation_accuracy": null,
         "abstention_accuracy": 0.5,
-        "latency_p50_ms": 607.8,
-        "cost_per_1k_usd": 0.483326,
+        "latency_p50_ms": 584.0,
+        "cost_per_1k_usd": 0.481631,
         "llm_calls_per_request": 1.0
       },
       "measurement": {
@@ -731,7 +731,7 @@
       "title": "Section chunks, hybrid search and rerank",
       "body": [
         "Rebuild the front of the pipeline with what the earlier lessons measured: Docling turns each PDF into sections, chunks follow headings and carry their heading path, BM25 and vectors are fused with RRF, and a cross-encoder reranks 30 candidates down to 5.",
-        "Answer correctness moves from 0% to **1%**; the human-marked evidence is in the 5 chunks for 85% of answerable questions (naive: 0%). Latency is 673 ms. Unanswerable questions still get answers: 100%."
+        "Answer correctness moves from 25% to **38%**; the human-marked evidence is in the 5 chunks for 85% of answerable questions (naive: 0%). Latency is 638 ms. Unanswerable questions still get answers: 100%."
       ],
       "callout": {
         "kind": "insight",
@@ -754,11 +754,11 @@
       "code": null,
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.009,
+        "answer_correctness": 0.375,
         "citation_accuracy": null,
         "abstention_accuracy": 0.5,
-        "latency_p50_ms": 672.5,
-        "cost_per_1k_usd": 0.334237,
+        "latency_p50_ms": 637.65,
+        "cost_per_1k_usd": 0.332849,
         "llm_calls_per_request": 1.0
       },
       "measurement": {
@@ -878,7 +878,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "correct 1%",
+                "text": "correct 38%",
                 "tone": "info"
               }
             ]
@@ -1151,7 +1151,7 @@
       "title": "Structured answers that cite their sources",
       "body": [
         "Label the 5 chunks C1 to C5 and require a JSON answer: `answerable`, `answer`, `citations`. The model may now say the excerpts do not answer the question, and every answer points at the chunks it used.",
-        "Citation accuracy (at least one cited chunk contains the human-marked evidence, and no invented ids) is **40%**. With an explicit way out, abstention accuracy moves from 50% to 53%."
+        "Citation accuracy (at least one cited chunk contains the human-marked evidence, and no invented ids) is **75%**. With an explicit way out, abstention accuracy moves from 50% to 53%."
       ],
       "callout": {
         "kind": "tip",
@@ -1178,11 +1178,11 @@
       },
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.009,
-        "citation_accuracy": 0.4,
+        "answer_correctness": 0.375,
+        "citation_accuracy": 0.75,
         "abstention_accuracy": 0.525,
-        "latency_p50_ms": 720.5,
-        "cost_per_1k_usd": 0.341287,
+        "latency_p50_ms": 684.05,
+        "cost_per_1k_usd": 0.339937,
         "llm_calls_per_request": 1.0
       },
       "measurement": {
@@ -1302,7 +1302,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "citations 40%",
+                "text": "citations 75%",
                 "tone": "info"
               }
             ]
@@ -1455,7 +1455,7 @@
             ],
             "kind": "response",
             "label": null,
-            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "payload": "{\"answerable\": true, \"answer\": \"the lack of funding\", \"citations\": [\"C1\"]}",
             "order": 4,
             "duration_ms": null
           },
@@ -1544,7 +1544,7 @@
         },
         {
           "op": "update",
-          "text": "Correctness 1% → 0%"
+          "text": "Correctness 38% → 23%"
         }
       ],
       "code": {
@@ -1557,11 +1557,11 @@
         "Citations were validated in code before any answer reached a user: ids had to exist, and the cited passage had to support the claim. A failed check meant one retry, then an honest 'I could not find this in the document'."
       ],
       "metrics": {
-        "answer_correctness": 0.0,
-        "citation_accuracy": 0.545455,
+        "answer_correctness": 0.225,
+        "citation_accuracy": 0.818182,
         "abstention_accuracy": 0.55,
         "latency_p50_ms": 0.0,
-        "cost_per_1k_usd": 0.144371,
+        "cost_per_1k_usd": 0.143463,
         "llm_calls_per_request": 0.3875
       },
       "measurement": {
@@ -1899,7 +1899,7 @@
             ],
             "kind": "response",
             "label": null,
-            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "payload": "{\"answerable\": true, \"answer\": \"the lack of funding\", \"citations\": [\"C1\"]}",
             "order": 6,
             "duration_ms": null
           },
@@ -2100,7 +2100,7 @@
       "title": "How much coverage will you trade for fewer wrong answers?",
       "body": [
         "Raise the gate to τ = 0.71, the lowest threshold that refused 90% of unanswerable questions on the validation split. Answers to unanswerable questions move from 25% to **5%**.",
-        "The cost is coverage: refused answerable questions go from 65% to **93%**, and answer correctness from 0% to 0%. Cost per 1,000 requests falls to $0.04 because more requests never reach the model."
+        "The cost is coverage: refused answerable questions go from 65% to **93%**, and answer correctness from 23% to 5%. Cost per 1,000 requests falls to $0.04 because more requests never reach the model."
       ],
       "callout": {
         "kind": "insight",
@@ -2115,11 +2115,11 @@
       "code": null,
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.0,
-        "citation_accuracy": 0.5,
+        "answer_correctness": 0.05,
+        "citation_accuracy": 1.0,
         "abstention_accuracy": 0.5125,
         "latency_p50_ms": 0.0,
-        "cost_per_1k_usd": 0.038975,
+        "cost_per_1k_usd": 0.03869,
         "llm_calls_per_request": 0.1
       },
       "measurement": {
@@ -2457,7 +2457,7 @@
             ],
             "kind": "response",
             "label": null,
-            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "payload": "{\"answerable\": true, \"answer\": \"the lack of funding\", \"citations\": [\"C1\"]}",
             "order": 6,
             "duration_ms": null
           },
@@ -2658,7 +2658,7 @@
       "title": "Find which stage failed",
       "body": [
         "Every request is traced in Langfuse with spans for retrieve, rerank, gate, generate and validate, and every run is scored against the Qasper labels: a judge model from another family grades answers, and code grades citations and abstentions.",
-        "Of the guarded pipeline's failures on answerable questions, **0%** had no evidence in the 5 chunks (a retrieval problem) and 85% had the evidence but still answered badly or refused (a generation or threshold problem). Those two numbers say where the next week of work should go."
+        "Of the guarded pipeline's failures on answerable questions, **0%** had no evidence in the 5 chunks (a retrieval problem) and 81% had the evidence but still answered badly or refused (a generation or threshold problem). Those two numbers say where the next week of work should go."
       ],
       "callout": {
         "kind": "tip",
@@ -2687,11 +2687,11 @@
         "Traces were the cheapest debugging tool we had. Logging retrieved ids, rerank scores and the gate decision per request let us replay any bad answer and see whether search or the model was at fault."
       ],
       "metrics": {
-        "answer_correctness": 0.0,
-        "citation_accuracy": 0.545455,
+        "answer_correctness": 0.225,
+        "citation_accuracy": 0.818182,
         "abstention_accuracy": 0.55,
         "latency_p50_ms": 0.0,
-        "cost_per_1k_usd": 0.144371,
+        "cost_per_1k_usd": 0.143463,
         "llm_calls_per_request": 0.3875
       },
       "measurement": {
@@ -2865,7 +2865,7 @@
                 "tone": "info"
               },
               {
-                "text": "generation 85%",
+                "text": "generation 81%",
                 "tone": "info"
               }
             ]
@@ -3092,7 +3092,7 @@
             ],
             "kind": "response",
             "label": null,
-            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "payload": "{\"answerable\": true, \"answer\": \"the lack of funding\", \"citations\": [\"C1\"]}",
             "order": 6,
             "duration_ms": null
           },
@@ -3336,7 +3336,7 @@
       "chapter": "recap",
       "title": "Recap: from prototype to an assistant you can trust",
       "body": [
-        "Section-aware ingestion, hybrid search and rerank raised answer correctness from 0% to 1%. Structured citations, a confidence gate and a citation validator raised abstention accuracy from 50% to **55%**, with 55% citation accuracy and no invalid citations.",
+        "Section-aware ingestion, hybrid search and rerank raised answer correctness from 25% to 38%. Structured citations, a confidence gate and a citation validator raised abstention accuracy from 50% to **55%**, with 82% citation accuracy and no invalid citations.",
         "The final pipeline answers in 0 ms (median) for $0.14 per 1,000 requests. The threshold is a product decision, and evals plus traces show where the remaining failures come from."
       ],
       "callout": {
@@ -3347,11 +3347,11 @@
       "code": null,
       "in_production": [],
       "metrics": {
-        "answer_correctness": 0.0,
-        "citation_accuracy": 0.545455,
+        "answer_correctness": 0.225,
+        "citation_accuracy": 0.818182,
         "abstention_accuracy": 0.55,
         "latency_p50_ms": 0.0,
-        "cost_per_1k_usd": 0.144371,
+        "cost_per_1k_usd": 0.143463,
         "llm_calls_per_request": 0.3875
       },
       "measurement": {
@@ -3525,7 +3525,7 @@
                 "tone": "info"
               },
               {
-                "text": "generation 85%",
+                "text": "generation 81%",
                 "tone": "info"
               }
             ]
@@ -3752,7 +3752,7 @@
             ],
             "kind": "response",
             "label": null,
-            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "payload": "{\"answerable\": true, \"answer\": \"the lack of funding\", \"citations\": [\"C1\"]}",
             "order": 6,
             "duration_ms": null
           },
@@ -3994,7 +3994,7 @@
   "provenance": {
     "placeholder": true,
     "run_date": "2026-11-30",
-    "lab_commit": "87b358959355cc1e1aa60ca99b35c6256284da94",
+    "lab_commit": "51cac218756f5b135dd4dec8994a5470937a1c1b",
     "models": [
       {
         "role": "embedder",

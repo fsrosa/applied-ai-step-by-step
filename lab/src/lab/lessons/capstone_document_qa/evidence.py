@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
-from lab.lessons.capstone_document_qa.dataset import PaperQuestion
+if TYPE_CHECKING:
+    from lab.lessons.capstone_document_qa.dataset import PaperQuestion
 
 _PLACEHOLDER = re.compile(
     r"\b(?:INLINEFORM|DISPLAYFORM|FIGREF|TABREF|BIBREF|SECREF)\d+\b",
