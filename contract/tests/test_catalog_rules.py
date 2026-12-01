@@ -74,16 +74,13 @@ def test_a_track_needs_at_least_one_lesson() -> None:
 def test_publishing_a_lesson_writes_the_catalog_in_canonical_form() -> None:
     text = (REPO_DIR / "lessons" / "catalog.json").read_text(encoding="utf-8")
     catalog = Catalog.model_validate_json(text)
-    # Flip a coming_soon entry so the test stays valid as lessons go ready.
-    track_i, lesson_i, entry = next(
-        (ti, li, lesson)
-        for ti, track in enumerate(catalog.tracks)
-        for li, lesson in enumerate(track.lessons)
-        if lesson.status == "coming_soon"
-    )
+    # Flip the first entry's status so the test holds whichever lessons are ready.
+    track_i, lesson_i = 0, 0
     track = catalog.tracks[track_i]
+    entry = track.lessons[lesson_i]
+    flipped = "coming_soon" if entry.status == "ready" else "ready"
     lessons = list(track.lessons)
-    lessons[lesson_i] = entry.model_copy(update={"status": "ready"})
+    lessons[lesson_i] = entry.model_copy(update={"status": flipped})
     published_track = track.model_copy(update={"lessons": lessons})
     tracks = list(catalog.tracks)
     tracks[track_i] = published_track
@@ -94,7 +91,7 @@ def test_publishing_a_lesson_writes_the_catalog_in_canonical_form() -> None:
     assert written.endswith("}\n")
     assert '      "lessons": [\n' in written
     assert is_canonical(written, Catalog.model_validate_json(written))
-    assert Catalog.model_validate_json(written).tracks[track_i].lessons[lesson_i].status == "ready"
+    assert Catalog.model_validate_json(written).tracks[track_i].lessons[lesson_i].status == flipped
     # Round-trip: flipping that one entry back must restore the on-disk catalog.
     restored_lessons = list(published.tracks[track_i].lessons)
     restored_lessons[lesson_i] = entry
