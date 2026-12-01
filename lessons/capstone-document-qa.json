@@ -1,0 +1,4036 @@
+{
+  "schema_version": 1,
+  "id": "capstone-document-qa",
+  "title": "Capstone: document Q&A, end to end",
+  "summary": "Build a 'chat with this paper' assistant from PDF to cited answer: ingestion, hybrid retrieval, rerank, structured citations, abstention guardrails, evals and traces, each measured.",
+  "level": "advanced",
+  "minutes": 15,
+  "layout": {
+    "cols": 7,
+    "rows": 4
+  },
+  "metrics": [
+    {
+      "id": "answer_correctness",
+      "label": "Answer correctness",
+      "description": "Ragas answer correctness against the Qasper reference answer, on answerable questions. An abstention scores 0. Judged by an LLM from a different model family (ragas 0.4.4, FactualCorrectness F1).",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "citation_accuracy",
+      "label": "Citation accuracy",
+      "description": "Share of answered, answerable questions whose citations are all valid excerpt ids and include at least one excerpt that contains the human-marked evidence. Measured only on steps that cite.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "abstention_accuracy",
+      "label": "Abstention accuracy",
+      "description": "Share of questions where the assistant answered or abstained correctly: answer when the paper answers it, abstain when it does not. Half the questions are unanswerable, so this equals balanced accuracy; real users ask fewer unanswerable questions.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median time from question to final response, including retrieval, rerank, guardrails and retries. Excludes evaluation.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k requests",
+      "description": "Model cost for 1,000 requests at the gateway's prices: query embedding, rerank and generation including retries. Excludes ingestion and evaluation.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "llm_calls_per_request",
+      "label": "LLM calls / request",
+      "description": "Mean number of generation calls per request. The gate can skip the call (0); a failed citation check triggers one retry (2).",
+      "format": "decimal",
+      "precision": 2,
+      "unit": "calls",
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why a naive RAG answers questions the document cannot answer",
+      "step": "confidently-wrong"
+    },
+    {
+      "text": "Structured answers with citations you can check",
+      "step": "citations"
+    },
+    {
+      "text": "Abstention guardrails before and after the model",
+      "step": "guardrails"
+    },
+    {
+      "text": "Coverage vs abstention: choosing a threshold",
+      "step": "strict-gate"
+    },
+    {
+      "text": "Using evals and traces to find which stage failed",
+      "step": "evals-traces"
+    }
+  ],
+  "steps": [
+    {
+      "id": "naive",
+      "short": "Naive RAG",
+      "chapter": "problem",
+      "title": "The quickest paper Q&A prototype",
+      "body": [
+        "A reader opens an NLP paper and asks questions about it. The prototype extracts the PDF text layer, cuts it into 400-token windows, embeds them, and sends the 5 closest windows to DeepSeek V4.1 Flash with the question.",
+        "Across 80 questions about 62 papers, half of which the paper actually answers, answer correctness on the answerable half is **0%**. Median latency is 608 ms at $0.48 per 1,000 requests."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Questions come from Qasper: NLP practitioners read only a paper's title and abstract, asked what they wanted to know, and other experts answered from the full paper or marked the question unanswerable."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "pypdf text layer"
+        },
+        {
+          "op": "add",
+          "text": "Fixed 400-token windows"
+        },
+        {
+          "op": "add",
+          "text": "Vector top-5 per paper"
+        },
+        {
+          "op": "add",
+          "text": "Free-text answer"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "chunks = fixed_windows(pdf_text(pdf), tokens, size=400, overlap=50)\nhits = await store.search(embed(q), k=5, where={\"paper_id\": pid, \"family\": \"fixed\"})\nreply = await ctx.chat(\"generator\", free_text_messages(q, [h.text for h in hits]))\n",
+        "caption": "The whole prototype"
+      },
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": null,
+        "abstention_accuracy": 0.5,
+        "latency_p50_ms": 607.8,
+        "cost_per_1k_usd": 0.483326,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "naive_rag",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "pypdf text layer",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400-token windows",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "vector top-5",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "correct 0%",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-llm",
+            "source": "retriever",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "cosine top-5",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "retriever",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "The excerpts do not answer this question.",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "back",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "confidently-wrong",
+      "short": "Confidently wrong",
+      "chapter": "problem",
+      "title": "It answers questions the paper cannot answer",
+      "body": [
+        "Half the questions have no answer in the paper; experts checked. Real users ask fewer of these, so the even split overstates how often it happens, but it makes the failure easy to measure. The prototype answers **100%** of them anyway, and abstention accuracy is 50%.",
+        "Example: *\"What aspects are considered?\"* about *Adversarial Training for Aspect-Based Sentiment Analysis with BERT* gets *\"The excerpts do not answer this question.\"*. There is no citation to check, and nothing in the response tells the reader it was guessed."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Retrieval always returns 5 chunks, even when none is relevant. A model handed 5 plausible chunks tends to produce a plausible answer."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Same run, unanswerable questions inspected"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": null,
+        "abstention_accuracy": 0.5,
+        "latency_p50_ms": 607.8,
+        "cost_per_1k_usd": 0.483326,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "naive_rag",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "pypdf text layer",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "fixed 400-token windows",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "vector top-5",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "error",
+            "badges": [
+              {
+                "text": "guesses on 100%",
+                "tone": "bad"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-llm",
+            "source": "retriever",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "search",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "hits",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "retriever",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "guess",
+            "path": [
+              "llm",
+              "retriever"
+            ],
+            "kind": "error",
+            "label": null,
+            "payload": "The excerpts do not answer this question.",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "back",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "error",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "retrieval",
+      "short": "Better retrieval",
+      "chapter": "technique",
+      "title": "Section chunks, hybrid search and rerank",
+      "body": [
+        "Rebuild the front of the pipeline with what the earlier lessons measured: Docling turns each PDF into sections, chunks follow headings and carry their heading path, BM25 and vectors are fused with RRF, and a cross-encoder reranks 30 candidates down to 5.",
+        "Answer correctness moves from 0% to **1%**; the human-marked evidence is in the 5 chunks for 85% of answerable questions (naive: 0%). Latency is 673 ms. Unanswerable questions still get answers: 100%."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Better retrieval makes answers better when an answer exists. It does nothing about questions without one; that needs a decision, not a search."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Docling sections, ≤ 450 tokens"
+        },
+        {
+          "op": "add",
+          "text": "BM25 + vector, RRF"
+        },
+        {
+          "op": "add",
+          "text": "Rerank 30 → 5"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.009,
+        "citation_accuracy": null,
+        "abstention_accuracy": 0.5,
+        "latency_p50_ms": 672.5,
+        "cost_per_1k_usd": 0.334237,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "hybrid_rerank",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "correct 1%",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-llm",
+            "source": "reranker",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "vector",
+            "path": [
+              "retriever",
+              "vector"
+            ],
+            "kind": "request",
+            "label": "top-30",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "lexical",
+            "path": [
+              "retriever",
+              "bm25"
+            ],
+            "kind": "request",
+            "label": "top-30",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "vh",
+            "path": [
+              "vector",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "bh",
+            "path": [
+              "bm25",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "top",
+            "path": [
+              "reranker",
+              "llm"
+            ],
+            "kind": "response",
+            "label": "top-5",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "back",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "citations",
+      "short": "Citations",
+      "chapter": "technique",
+      "title": "Structured answers that cite their sources",
+      "body": [
+        "Label the 5 chunks C1 to C5 and require a JSON answer: `answerable`, `answer`, `citations`. The model may now say the excerpts do not answer the question, and every answer points at the chunks it used.",
+        "Citation accuracy (at least one cited chunk contains the human-marked evidence, and no invented ids) is **40%**. With an explicit way out, abstention accuracy moves from 50% to 53%."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "A citation is only useful if your code can check it. Ask for ids of excerpts you sent, not page numbers or titles the model has to remember."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "JSON schema answer"
+        },
+        {
+          "op": "add",
+          "text": "Citations C1-C5"
+        },
+        {
+          "op": "add",
+          "text": "`answerable` flag"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class CitedAnswer(BaseModel):\n    answerable: bool\n    answer: str\n    citations: list[Literal[\"C1\", \"C2\", \"C3\", \"C4\", \"C5\"]]\n\nreply = await ctx.chat(\n    \"generator\",\n    cited_messages(question, chunks),\n    response_format=CITED_ANSWER_FORMAT,  # json_schema, strict\n)\nanswer = CitedAnswer.model_validate_json(reply.content)\n",
+        "caption": "The answer contract"
+      },
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.009,
+        "citation_accuracy": 0.4,
+        "abstention_accuracy": 0.525,
+        "latency_p50_ms": 720.5,
+        "cost_per_1k_usd": 0.341287,
+        "llm_calls_per_request": 1.0
+      },
+      "measurement": {
+        "variant": "cited_answers",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "citations 40%",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-llm",
+            "source": "reranker",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "reranker",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "answer",
+            "path": [
+              "llm",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "back",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "guardrails",
+      "short": "Guardrails",
+      "chapter": "technique",
+      "title": "Abstain before and after the model",
+      "body": [
+        "Two checks around the model. Before: if the reranker's best score is below τ = 0.53, tuned on Qasper's validation split and never on these questions, abstain without calling the model. After: every citation must be one of C1-C5 and share content with the answer; on failure the model gets one retry with the error, then the service abstains.",
+        "The gate skips the model on 61% of requests. Abstention accuracy reaches **55%** (structured answers alone: 53%), answers to unanswerable questions drop to 25%, and no returned answer has an invalid citation. Calls per request: 0.39 calls."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "A guardrail that only says no is easy. Track what it refuses on questions you can answer: here 65% of answerable questions."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Gate: rerank score below τ"
+        },
+        {
+          "op": "add",
+          "text": "Citation validator, 1 retry"
+        },
+        {
+          "op": "update",
+          "text": "Correctness 1% → 0%"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "if max(rerank_scores) < tau:\n    return abstain(reason=\"low_confidence\")\nfor attempt in range(2):\n    reply = await generate(question, chunks, error=error)\n    errors = validate_citations(reply, context_ids, chunk_texts)\n    if not errors:\n        return reply\n    error = \"; \".join(errors)\nreturn abstain(reason=\"invalid_citations\")\n",
+        "caption": "Gate and validator"
+      },
+      "in_production": [
+        "In production document Q&A, we tuned the abstention threshold on a labelled eval set with real unanswerable questions, and we re-tuned it every time the reranker or chunking changed. A threshold copied from another index is a guess.",
+        "Citations were validated in code before any answer reached a user: ids had to exist, and the cited passage had to support the claim. A failed check meant one retry, then an honest 'I could not find this in the document'."
+      ],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": 0.545455,
+        "abstention_accuracy": 0.55,
+        "latency_p50_ms": 0.0,
+        "cost_per_1k_usd": 0.144371,
+        "llm_calls_per_request": 0.3875
+      },
+      "measurement": {
+        "variant": "guarded",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "guardrail",
+            "label": "Confidence gate",
+            "sublabel": "rerank ≥ τ",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "skips 61%",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Citation check",
+            "sublabel": "ids + overlap, 1 retry",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "invalid ids 0%",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-gate",
+            "source": "reranker",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "gate-llm",
+            "source": "gate",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "llm-validator",
+            "source": "llm",
+            "target": "validator",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What is the reason this research was not adopted in the 1960s?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "gate",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "to-val",
+            "path": [
+              "llm",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ok",
+            "path": [
+              "validator",
+              "llm"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "back-g",
+            "path": [
+              "llm",
+              "gate"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "back-r",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "back-ret",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "ask2",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 12,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve2",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 13,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank2",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 14,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate2",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 15,
+            "duration_ms": null
+          },
+          {
+            "id": "abstain",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": "abstain (no LLM call)",
+            "payload": null,
+            "order": 16,
+            "duration_ms": null
+          },
+          {
+            "id": "back2",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 17,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app2",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 18,
+            "duration_ms": null
+          },
+          {
+            "id": "reply2",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": "abstain",
+            "payload": null,
+            "order": 19,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          },
+          {
+            "id": "answer",
+            "label": "Guarded answer",
+            "members": [
+              "gate",
+              "llm",
+              "validator"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "strict-gate",
+      "short": "Stricter gate",
+      "chapter": "tradeoff",
+      "title": "How much coverage will you trade for fewer wrong answers?",
+      "body": [
+        "Raise the gate to τ = 0.71, the lowest threshold that refused 90% of unanswerable questions on the validation split. Answers to unanswerable questions move from 25% to **5%**.",
+        "The cost is coverage: refused answerable questions go from 65% to **93%**, and answer correctness from 0% to 0%. Cost per 1,000 requests falls to $0.04 because more requests never reach the model."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "There is no correct threshold, only a correct owner. Product decides whether a wrong answer or a refusal is worse, and the eval set shows what each choice costs."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Gate τ 0.53 → 0.71"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": 0.5,
+        "abstention_accuracy": 0.5125,
+        "latency_p50_ms": 0.0,
+        "cost_per_1k_usd": 0.038975,
+        "llm_calls_per_request": 0.1
+      },
+      "measurement": {
+        "variant": "strict_gate",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "guardrail",
+            "label": "Confidence gate",
+            "sublabel": "rerank ≥ 0.71",
+            "col": 4,
+            "row": 2,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "refuses 93% answerable",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Citation check",
+            "sublabel": "ids + overlap, 1 retry",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "invalid ids 0%",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-gate",
+            "source": "reranker",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "gate-llm",
+            "source": "gate",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "llm-validator",
+            "source": "llm",
+            "target": "validator",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What is the reason this research was not adopted in the 1960s?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "gate",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "to-val",
+            "path": [
+              "llm",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ok",
+            "path": [
+              "validator",
+              "llm"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "back-g",
+            "path": [
+              "llm",
+              "gate"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "back-r",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "back-ret",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "ask2",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 12,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve2",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 13,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank2",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 14,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate2",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 15,
+            "duration_ms": null
+          },
+          {
+            "id": "abstain",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": "abstain (no LLM call)",
+            "payload": null,
+            "order": 16,
+            "duration_ms": null
+          },
+          {
+            "id": "back2",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 17,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app2",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 18,
+            "duration_ms": null
+          },
+          {
+            "id": "reply2",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": "abstain",
+            "payload": null,
+            "order": 19,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          },
+          {
+            "id": "answer",
+            "label": "Guarded answer",
+            "members": [
+              "gate",
+              "llm",
+              "validator"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "evals-traces",
+      "short": "Evals & traces",
+      "chapter": "technique",
+      "title": "Find which stage failed",
+      "body": [
+        "Every request is traced in Langfuse with spans for retrieve, rerank, gate, generate and validate, and every run is scored against the Qasper labels: a judge model from another family grades answers, and code grades citations and abstentions.",
+        "Of the guarded pipeline's failures on answerable questions, **0%** had no evidence in the 5 chunks (a retrieval problem) and 85% had the evidence but still answered badly or refused (a generation or threshold problem). Those two numbers say where the next week of work should go."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Keep the per-stage view. An overall accuracy number tells you something is wrong; a trace with retrieval and generation scored separately tells you what."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Trace per request, span per stage"
+        },
+        {
+          "op": "add",
+          "text": "Judge + code-graded evals"
+        },
+        {
+          "op": "add",
+          "text": "Failure attribution"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def failure_class(sample, out, correct, evidence):\n    if sample.stratum != \"answerable\":\n        return None\n    if not out.abstained and correct is not None and correct >= 0.5:\n        return None\n    if not evidence:\n        return \"unmapped\"\n    return \"generation\" if evidence & set(out.context_ids) else \"retrieval\"\n",
+        "caption": "Attribute each failure to a stage"
+      },
+      "in_production": [
+        "Traces were the cheapest debugging tool we had. Logging retrieved ids, rerank scores and the gate decision per request let us replay any bad answer and see whether search or the model was at fault."
+      ],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": 0.545455,
+        "abstention_accuracy": 0.55,
+        "latency_p50_ms": 0.0,
+        "cost_per_1k_usd": 0.144371,
+        "llm_calls_per_request": 0.3875
+      },
+      "measurement": {
+        "variant": "guarded",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "guardrail",
+            "label": "Confidence gate",
+            "sublabel": "rerank ≥ τ",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "skips 61%",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Citation check",
+            "sublabel": "ids + overlap, 1 retry",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "invalid ids 0%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "observability",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "trace per request",
+            "col": 1,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "Ragas · GPT-6 Luna",
+            "col": 5,
+            "row": 3,
+            "status": "active",
+            "badges": [
+              {
+                "text": "retrieval 0%",
+                "tone": "info"
+              },
+              {
+                "text": "generation 85%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "Qasper test set",
+            "sublabel": "80 questions",
+            "col": 6,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-gate",
+            "source": "reranker",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "gate-llm",
+            "source": "gate",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "llm-validator",
+            "source": "llm",
+            "target": "validator",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-observability",
+            "source": "app",
+            "target": "observability",
+            "label": "spans",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "validator-judge",
+            "source": "validator",
+            "target": "judge",
+            "label": null,
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "dataset-judge",
+            "source": "dataset",
+            "target": "judge",
+            "label": "reference",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What is the reason this research was not adopted in the 1960s?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "gate",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "to-val",
+            "path": [
+              "llm",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ok",
+            "path": [
+              "validator",
+              "llm"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "back-g",
+            "path": [
+              "llm",
+              "gate"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "back-r",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "back-ret",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "ask2",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 12,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve2",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 13,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank2",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 14,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate2",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 15,
+            "duration_ms": null
+          },
+          {
+            "id": "abstain",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": "abstain (no LLM call)",
+            "payload": null,
+            "order": 16,
+            "duration_ms": null
+          },
+          {
+            "id": "back2",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 17,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app2",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 18,
+            "duration_ms": null
+          },
+          {
+            "id": "reply2",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": "abstain",
+            "payload": null,
+            "order": 19,
+            "duration_ms": null
+          },
+          {
+            "id": "spans",
+            "path": [
+              "app",
+              "observability"
+            ],
+            "kind": "event",
+            "label": "stage spans",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "validator",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "score",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "dataset",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "reference",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          },
+          {
+            "id": "answer",
+            "label": "Guarded answer",
+            "members": [
+              "gate",
+              "llm",
+              "validator"
+            ]
+          },
+          {
+            "id": "evals",
+            "label": "Evals",
+            "members": [
+              "judge",
+              "dataset"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: from prototype to an assistant you can trust",
+      "body": [
+        "Section-aware ingestion, hybrid search and rerank raised answer correctness from 0% to 1%. Structured citations, a confidence gate and a citation validator raised abstention accuracy from 50% to **55%**, with 55% citation accuracy and no invalid citations.",
+        "The final pipeline answers in 0 ms (median) for $0.14 per 1,000 requests. The threshold is a product decision, and evals plus traces show where the remaining failures come from."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Every component here earned its place with a measurement. Keep the eval set, and re-run it before changing any stage."
+      },
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "answer_correctness": 0.0,
+        "citation_accuracy": 0.545455,
+        "abstention_accuracy": 0.55,
+        "latency_p50_ms": 0.0,
+        "cost_per_1k_usd": 0.144371,
+        "llm_calls_per_request": 0.3875
+      },
+      "measurement": {
+        "variant": "guarded",
+        "sample_size": 80
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "papers",
+            "kind": "document",
+            "label": "Research papers",
+            "sublabel": "62 arXiv PDFs",
+            "col": 0,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "parser",
+            "kind": "processor",
+            "label": "Parser",
+            "sublabel": "Docling layout, OCR off",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "chunker",
+            "kind": "processor",
+            "label": "Chunker",
+            "sublabel": "sections ≤ 450 tokens",
+            "col": 2,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "embedder",
+            "kind": "embedder",
+            "label": "qwen3-embedding-8b",
+            "sublabel": "1,024 dims",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "bm25",
+            "kind": "search_index",
+            "label": "BM25",
+            "sublabel": "per paper",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "vector",
+            "kind": "vector_db",
+            "label": "pgvector",
+            "sublabel": "filtered by paper",
+            "col": 3,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Reader",
+            "sublabel": "asks about one paper",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Q&A service",
+            "sublabel": null,
+            "col": 1,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "retriever",
+            "kind": "retriever",
+            "label": "Retriever",
+            "sublabel": "hybrid RRF top-30",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reranker",
+            "kind": "reranker",
+            "label": "Reranker",
+            "sublabel": "bge-reranker-base · CPU",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "guardrail",
+            "label": "Confidence gate",
+            "sublabel": "rerank ≥ τ",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "skips 61%",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "DeepSeek V4.1 Flash",
+            "sublabel": "chat-small",
+            "col": 5,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "validator",
+            "kind": "validator",
+            "label": "Citation check",
+            "sublabel": "ids + overlap, 1 retry",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "invalid ids 0%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "observability",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "trace per request",
+            "col": 1,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "judge",
+            "kind": "evaluator",
+            "label": "Judge",
+            "sublabel": "Ragas · GPT-6 Luna",
+            "col": 5,
+            "row": 3,
+            "status": "active",
+            "badges": [
+              {
+                "text": "retrieval 0%",
+                "tone": "info"
+              },
+              {
+                "text": "generation 85%",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "label": "Qasper test set",
+            "sublabel": "80 questions",
+            "col": 6,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "papers-parser",
+            "source": "papers",
+            "target": "parser",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "parser-chunker",
+            "source": "parser",
+            "target": "chunker",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-embedder",
+            "source": "chunker",
+            "target": "embedder",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "embedder-vector",
+            "source": "embedder",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "chunker-bm25",
+            "source": "chunker",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "user-app",
+            "source": "user",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-retriever",
+            "source": "app",
+            "target": "retriever",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-vector",
+            "source": "retriever",
+            "target": "vector",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-bm25",
+            "source": "retriever",
+            "target": "bm25",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "retriever-reranker",
+            "source": "retriever",
+            "target": "reranker",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "reranker-gate",
+            "source": "reranker",
+            "target": "gate",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "gate-llm",
+            "source": "gate",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "llm-validator",
+            "source": "llm",
+            "target": "validator",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "app-observability",
+            "source": "app",
+            "target": "observability",
+            "label": "spans",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "validator-judge",
+            "source": "validator",
+            "target": "judge",
+            "label": null,
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "dataset-judge",
+            "source": "dataset",
+            "target": "judge",
+            "label": "reference",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "ask",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What is the reason this research was not adopted in the 1960s?",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": "30 candidates",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "to-llm",
+            "path": [
+              "gate",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "to-val",
+            "path": [
+              "llm",
+              "validator"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "ok",
+            "path": [
+              "validator",
+              "llm"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"answerable\": true, \"answer\": \"It can be argued, that in a sense, Matkovi´c predated these results, but his research a…",
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "back-g",
+            "path": [
+              "llm",
+              "gate"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "back-r",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "back-ret",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          },
+          {
+            "id": "ask2",
+            "path": [
+              "user",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "What aspects are considered?",
+            "order": 12,
+            "duration_ms": null
+          },
+          {
+            "id": "retrieve2",
+            "path": [
+              "app",
+              "retriever"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 13,
+            "duration_ms": null
+          },
+          {
+            "id": "rerank2",
+            "path": [
+              "retriever",
+              "reranker"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 14,
+            "duration_ms": null
+          },
+          {
+            "id": "to-gate2",
+            "path": [
+              "reranker",
+              "gate"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 15,
+            "duration_ms": null
+          },
+          {
+            "id": "abstain",
+            "path": [
+              "gate",
+              "reranker"
+            ],
+            "kind": "response",
+            "label": "abstain (no LLM call)",
+            "payload": null,
+            "order": 16,
+            "duration_ms": null
+          },
+          {
+            "id": "back2",
+            "path": [
+              "reranker",
+              "retriever"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 17,
+            "duration_ms": null
+          },
+          {
+            "id": "to-app2",
+            "path": [
+              "retriever",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 18,
+            "duration_ms": null
+          },
+          {
+            "id": "reply2",
+            "path": [
+              "app",
+              "user"
+            ],
+            "kind": "response",
+            "label": "abstain",
+            "payload": null,
+            "order": 19,
+            "duration_ms": null
+          },
+          {
+            "id": "spans",
+            "path": [
+              "app",
+              "observability"
+            ],
+            "kind": "event",
+            "label": "stage spans",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "score",
+            "path": [
+              "validator",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "score",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "dataset",
+              "judge"
+            ],
+            "kind": "event",
+            "label": "reference",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "ingest",
+            "label": "Ingestion",
+            "members": [
+              "papers",
+              "parser",
+              "chunker",
+              "embedder"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "label": "Retrieval",
+            "members": [
+              "bm25",
+              "vector",
+              "retriever",
+              "reranker"
+            ]
+          },
+          {
+            "id": "answer",
+            "label": "Guarded answer",
+            "members": [
+              "gate",
+              "llm",
+              "validator"
+            ]
+          },
+          {
+            "id": "evals",
+            "label": "Evals",
+            "members": [
+              "judge",
+              "dataset"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": true,
+    "run_date": "2026-11-30",
+    "lab_commit": "87b358959355cc1e1aa60ca99b35c6256284da94",
+    "models": [
+      {
+        "role": "embedder",
+        "name": "qwen3-embedding-8b"
+      },
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      },
+      {
+        "role": "judge",
+        "name": "gpt-6-luna"
+      },
+      {
+        "role": "reranker",
+        "name": "BAAI/bge-reranker-base"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "Qasper (test split, unanimous-answerability subset)",
+        "url": "https://huggingface.co/datasets/allenai/qasper",
+        "license": "CC-BY-4.0",
+        "subset": "80 questions (40 answerable, 40 unanswerable) about 62 NLP papers; arXiv v1 PDFs",
+        "sample_size": 80,
+        "revision": "06806e4608976fc2fac0a090ac425d5b2b29caf4"
+      },
+      {
+        "name": "arXiv PDFs of the Qasper papers",
+        "url": "https://arxiv.org/",
+        "license": "arXiv per-paper licences",
+        "subset": "arXiv v1 PDFs for the 62 candidate papers",
+        "sample_size": 0,
+        "revision": "v1"
+      }
+    ],
+    "notes": "One pass per sample, n = 80 per step (stratified), seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. 50/50 answerable/unanswerable split overstates real prevalence; arXiv v1 PDFs with Qasper full_text fallback when section coverage < 85%; Ragas 0.4.4 FactualCorrectness(mode=f1); costs at OpenCode Go list prices."
+  }
+}

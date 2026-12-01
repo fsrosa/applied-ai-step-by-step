@@ -79,7 +79,7 @@
           "id": "capstone-document-qa",
           "title": "Capstone: document Q&A, end to end",
           "summary": "Combine ingestion, hybrid retrieval, evals and observability into one document question-answering assistant.",
-          "status": "coming_soon"
+          "status": "ready"
         }
       ]
     }
