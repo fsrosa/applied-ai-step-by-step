@@ -12,17 +12,13 @@ from lab.lessons.capstone_document_qa.dataset import (
     TEST_FILE,
     candidate_papers,
     parse_rows,
+    pdf_url,
     read_parquet,
 )
 from lab.ports import DatasetFetcher
 
 PYPDF_OPTS = ConvertOptions(extractor="pypdf", ocr="off")
 DOCLING_OPTS = ConvertOptions(extractor="docling", ocr="off", table_mode="fast", layout=True)
-
-
-def pdf_url(paper_id: str) -> str:
-    """Pinned arXiv v1 PDF URL (Qasper ids are arXiv ids)."""
-    return f"https://arxiv.org/pdf/{paper_id}v1"
 
 
 async def documents(fetcher: DatasetFetcher) -> Sequence[DocumentRef]:
