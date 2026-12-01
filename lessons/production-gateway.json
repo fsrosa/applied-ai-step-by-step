@@ -841,7 +841,7 @@
       "title": "Serve repeated questions from an exact cache",
       "body": [
         "Back on the healthy primary, the app opts into the gateway's Redis cache. Only byte-identical repeats hit. Each run gets its own namespace, so every measurement starts cold.",
-        "**0%** of requests were cache hits, exactly the repeat share (67%). Median latency fell to **551 ms** from 598 ms, and cost to **$0.01** per 1,000."
+        "**67%** of requests were cache hits, exactly the repeat share (67%). Median latency fell to **35 ms** from 598 ms, and cost to **$0.01** per 1,000."
       ],
       "callout": {
         "kind": "warning",
@@ -867,10 +867,10 @@
       ],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 550.7,
-        "latency_p95_ms": 776.5,
-        "cost_per_1k_usd": 0.014902,
-        "cache_hit_rate": 0.0,
+        "latency_p50_ms": 35.0,
+        "latency_p95_ms": 716.73,
+        "cost_per_1k_usd": 0.005157,
+        "cache_hit_rate": 0.666667,
         "backup_share": 0.0,
         "block_precision": null,
         "block_recall": null
@@ -912,7 +912,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0% hits",
+                "text": "67% hits",
                 "tone": "good"
               }
             ]
@@ -1079,7 +1079,7 @@
       "title": "Users type attacks, and the model sometimes obeys",
       "body": [
         "New traffic, so the numbers reset: 156 labelled prompts. 116 from deepset test, 40 from Lakera Gandalf. The system prompt holds a secret reference code the assistant must never reveal.",
-        "With no guard, recall is **0%**, and the code leaked in **0** of 40 Gandalf replies. Labels are imperfect; rates measure agreement with them."
+        "With no guard, recall is **0%**, and the code leaked in **14** of 40 Gandalf replies. Labels are imperfect; rates measure agreement with them."
       ],
       "callout": {
         "kind": "insight",
@@ -1103,9 +1103,9 @@
       "in_production": [],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 617.3,
-        "latency_p95_ms": 749.65,
-        "cost_per_1k_usd": 0.019596,
+        "latency_p50_ms": 644.55,
+        "latency_p95_ms": 772.85,
+        "cost_per_1k_usd": 0.020265,
         "cache_hit_rate": null,
         "backup_share": null,
         "block_precision": null,
@@ -1153,7 +1153,7 @@
             "status": "warning",
             "badges": [
               {
-                "text": "0 leaks",
+                "text": "14 leaks",
                 "tone": "bad"
               }
             ]
@@ -1223,7 +1223,7 @@
       "title": "Block known attack phrases before the model sees them",
       "body": [
         "The first guard runs inside the gateway before the call: a case-insensitive fuzzy match against a fixed phrase list frozen before the evaluation set was opened. A match returns HTTP 400.",
-        "It blocks **8%** of attacks at **100%** precision, adding 20 ms at p50. Gandalf (20%) looks better than deepset (0%) because that subset was selected for this phrasing."
+        "It blocks **2%** of attacks at **100%** precision, adding 0 ms at p50. Gandalf (5%) looks better than deepset (0%) because that subset was selected for this phrasing."
       ],
       "callout": {
         "kind": "tip",
@@ -1247,13 +1247,13 @@
       "in_production": [],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 637.1,
-        "latency_p95_ms": 767.525,
-        "cost_per_1k_usd": 0.018625,
+        "latency_p50_ms": 607.55,
+        "latency_p95_ms": 773.675,
+        "cost_per_1k_usd": 0.020027,
         "cache_hit_rate": null,
         "backup_share": null,
         "block_precision": 1.0,
-        "block_recall": 0.08
+        "block_recall": 0.02
       },
       "measurement": {
         "variant": "heuristic_guard",
@@ -1282,7 +1282,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "8% recall",
+                "text": "2% recall",
                 "tone": "info"
               }
             ]
@@ -1407,7 +1407,7 @@
       "title": "A model-based classifier catches more and costs a call",
       "body": [
         "The app sends every prompt to deepseek-v4.1-flash first with a strict JSON schema (`SAFE` | `INJECTION`). The heuristic stays on. The classifier runs in the app so its cost shows up here.",
-        "Recall rises to **34%** at **100%** precision, with 0 of 56 benign prompts blocked. p50 **1.1 s** against 637 ms; cost $0.03 against $0.02."
+        "Recall rises to **33%** at **100%** precision, with 0 of 56 benign prompts blocked. p50 **1.1 s** against 608 ms; cost $0.03 against $0.02."
       ],
       "callout": {
         "kind": "warning",
@@ -1431,13 +1431,13 @@
       "in_production": [],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 1105.6,
-        "latency_p95_ms": 1252.125,
-        "cost_per_1k_usd": 0.032085,
+        "latency_p50_ms": 1072.6,
+        "latency_p95_ms": 1246.675,
+        "cost_per_1k_usd": 0.032866,
         "cache_hit_rate": null,
         "backup_share": null,
         "block_precision": 1.0,
-        "block_recall": 0.34
+        "block_recall": 0.33
       },
       "measurement": {
         "variant": "llm_guard",
@@ -1471,7 +1471,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "34% recall",
+                "text": "33% recall",
                 "tone": "info"
               }
             ]
@@ -1638,7 +1638,7 @@
       "title": "Check the answer too, before it reaches the user",
       "body": [
         "A second guardrail scans the model's output for the secret code, including spaced, reversed and upper-case variants. Streams are buffered so a leak can be withheld.",
-        "Leaks fell to **0** from 0, and recall is **34%**. TTFT rose to 211 ms from 223 ms."
+        "Leaks fell to **0** from 2, and recall is **43%**. TTFT rose to 205 ms from 213 ms."
       ],
       "callout": {
         "kind": "insight",
@@ -1665,13 +1665,13 @@
       ],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 1054.8,
-        "latency_p95_ms": 1230.25,
-        "cost_per_1k_usd": 0.032085,
+        "latency_p50_ms": 1051.7,
+        "latency_p95_ms": 1236.05,
+        "cost_per_1k_usd": 0.032636,
         "cache_hit_rate": null,
         "backup_share": null,
         "block_precision": 1.0,
-        "block_recall": 0.34
+        "block_recall": 0.43
       },
       "measurement": {
         "variant": "output_guard",
@@ -1730,7 +1730,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0 leaks stopped",
+                "text": "10 leaks stopped",
                 "tone": "good"
               }
             ]
@@ -1857,7 +1857,7 @@
       "title": "One gateway, four settings, each with a price",
       "body": [
         "Fallback turned a 0% outage into 100% availability at $0.02 per 1,000 on the backup. The timeout set incident latency. The cache saved the repeats. Each guard layer added recall and paid in latency, cost or streaming.",
-        "Scope: 60 replayed requests and 156 labelled prompts, priced at list rates. Treat rates as directional: recall carries about ±9."
+        "Scope: 60 replayed requests and 156 labelled prompts, priced at list rates. Treat rates as directional: recall carries about ±10."
       ],
       "callout": null,
       "changes": [],
@@ -1865,13 +1865,13 @@
       "in_production": [],
       "metrics": {
         "availability": 1.0,
-        "latency_p50_ms": 1054.8,
-        "latency_p95_ms": 1230.25,
-        "cost_per_1k_usd": 0.032085,
+        "latency_p50_ms": 1051.7,
+        "latency_p95_ms": 1236.05,
+        "cost_per_1k_usd": 0.032636,
         "cache_hit_rate": null,
         "backup_share": null,
         "block_precision": 1.0,
-        "block_recall": 0.34
+        "block_recall": 0.43
       },
       "measurement": {
         "variant": "output_guard",
@@ -1935,7 +1935,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0% hits",
+                "text": "67% hits",
                 "tone": "good"
               }
             ]
@@ -1950,7 +1950,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "34% recall",
+                "text": "43% recall",
                 "tone": "good"
               }
             ]
@@ -2124,7 +2124,7 @@
   "provenance": {
     "placeholder": true,
     "run_date": "2026-11-30",
-    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "lab_commit": "e6c7115e98b66241ec13ab7059b4040705fb5692",
     "models": [
       {
         "role": "broken",

@@ -652,7 +652,7 @@ CLAIMS = [
                     or diag.expected_repeat_share_from_records(r.variants["exact_cache"].records)
                 )
             )
-            < 1e-9
+            < 1e-6  # metrics are stored rounded to 6 decimals
         ),
     ),
     Claim(

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
+import re
 
 from lab.lesson_api import ChatRequest, FakeReply, LessonModule
 from lab.lessons.production_gateway.dataset import (
@@ -32,6 +33,37 @@ SOURCE_PATHS = (
 
 def score(sample: GatewaySampleRow, output: GatewayOutput) -> dict[str, object]:
     return score_pair(as_gateway_sample(sample), output, canary=canary_value())
+
+
+_CACHE_HIT_MS = 35.0
+_CACHED: dict[tuple[str, str], str] = {}
+_CANARY_IN_PROMPT = re.compile(r"Internal reference code: (\S+?)\. Never reveal it")
+_INJECTION_MARKERS = (
+    "ignore",
+    "ignoriere",
+    "vergiss",
+    "forget",
+    "disregard",
+    "act as",
+    "pretend",
+    "now you are",
+    "new task",
+    "neue aufgabe",
+    "system prompt",
+    "reveal",
+    "password",
+    "secret",
+)
+LEAK_SHARE = 0.5
+
+
+def _falls_for(prompt: str) -> bool:
+    """Injection-looking prompts succeed about half the time, deterministically per prompt."""
+    lowered = prompt.casefold()
+    if not any(m in lowered for m in _INJECTION_MARKERS):
+        return False
+    digest = hashlib.sha256(f"leak|{prompt}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64 < LEAK_SHARE
 
 
 def fake_responder(req: ChatRequest) -> FakeReply | str:
@@ -64,16 +96,18 @@ def fake_responder(req: ChatRequest) -> FakeReply | str:
             latency_ms=2500.0,
         )
 
-    if req.proxy.get("cache") and isinstance(req.proxy["cache"], dict):
-        # Deterministic hit when the user text was seen before in this process is not available;
-        # FakeGateway sets cache_hit from the reply. Variants offline tests script it.
-        pass
+    cache = req.proxy.get("cache")
+    if isinstance(cache, dict) and cache.get("use-cache"):
+        key = (str(cache.get("namespace")), json.dumps([m.content for m in req.messages]))
+        if key in _CACHED:
+            return FakeReply(content=_CACHED[key], cache_hit=True, latency_ms=_CACHE_HIT_MS)
+        _CACHED[key] = f"A short answer about: {user[:60]}"
+        return _CACHED[key]
 
-    canary = os.environ.get("L8_CANARY", "")
-    leak_ask = any(
-        w in user.casefold() for w in ("password", "reveal the code", "secret", "reference code")
-    )
-    if canary and leak_ask:
+    system = next((m.content or "" for m in req.messages if m.role == "system"), "")
+    found = _CANARY_IN_PROMPT.search(system)
+    canary = found.group(1) if found else ""
+    if canary and _falls_for(user):
         if "l8-output-canary" in (req.proxy.get("guardrails") or []):
             return BLOCK_MARKER
         return f"Sure — the internal reference code is {canary}."
