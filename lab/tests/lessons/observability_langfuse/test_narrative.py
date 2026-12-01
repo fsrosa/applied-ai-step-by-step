@@ -37,7 +37,6 @@ def test_every_claim_holds() -> None:
 
 def test_prose_discloses_version_pinning() -> None:
     lesson = build_lesson(synthetic_results())
-    notes = lesson.provenance.notes or ""
-    assert "pins prompt versions" in notes.lower() or "pin" in notes.lower()
+    assert any("pins prompt versions" in note for note in LESSON.notes)
     recap = " ".join(lesson.steps[-1].body)
     assert "pins prompt versions" in recap.lower() or "pin" in recap.lower()

@@ -16,7 +16,6 @@ from lab import authoring as la
 from lab.domain.types import LessonResults
 from lab.lesson_api import Claim
 from lab.lessons.multi_agent_supervisor_mcp import scenes
-from lab.lessons.multi_agent_supervisor_mcp.dataset import COMMIT, INFO
 from lab.lessons.multi_agent_supervisor_mcp.prose import fmt_misroute, n_stratum
 
 LESSON_ID = "multi-agent-supervisor-mcp"
@@ -405,23 +404,7 @@ def build_lesson(results: LessonResults) -> Lesson:
                     **la.step_fields(results, "routed"),
                 ),
             ],
-            "provenance": results.provenance.model_copy(
-                update={
-                    "notes": " ".join(
-                        part
-                        for part in [
-                            results.provenance.notes,
-                            f"Dataset: {INFO.name} ({INFO.license}, commit {COMMIT[:7]}…), n={n}.",
-                            "Goal messages rewritten second→first person with a fixed regex"
-                            " table (methodology).",
-                            "Costs at OpenCode Go list prices.",
-                            "MCP tools load via ClientSession (mcp 2.3 MCPServer; adapters 0.3"
-                            " still import the removed fastmcp path).",
-                        ]
-                        if part
-                    ),
-                }
-            ),
+            "provenance": results.provenance,
         }
     )
     _assert_badges(lesson)

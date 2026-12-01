@@ -15,6 +15,9 @@ NOTES = (
     "Goal messages are rewritten from second to first person with a fixed regex table.",
     "Bookings are stateless (deterministic references); scoring reads them from the tool trace.",
     "MCP sessions stay open for the whole run (persistent ClientSession per domain).",
+    "Costs at OpenCode Go list prices.",
+    "MCP tools load via ClientSession (mcp 2.3 MCPServer; adapters 0.3 still import the removed"
+    " fastmcp path).",
 )
 
 SLICES = (

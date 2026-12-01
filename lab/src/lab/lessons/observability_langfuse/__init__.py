@@ -66,5 +66,8 @@ LESSON: LessonModule[IntentSample, TriageOutput, object] = LessonModule(
     notes=(
         "Lab pins prompt versions so variants can run interleaved; prose shows the label workflow.",
         "Prompt link via gateway metadata (existing_prompt_name / existing_prompt_version).",
+        "Costs at OpenCode Go list prices.",
+        "Sampling used the SDK TraceIdRatio rule applied by the lab (EXT-15).",
+        "Span tree built with ctx.stage; root is <lesson>/<variant>, not triage.",
     ),
 )

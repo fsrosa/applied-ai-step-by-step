@@ -190,17 +190,6 @@ def build_lesson(results: LessonResults) -> Lesson:
 
     orphan = _orphan_sentence(results)
 
-    existing = results.provenance.notes or ""
-    extra = [
-        "Costs at OpenCode Go list prices.",
-        "Lab pins prompt versions so variants can run interleaved; prose shows the label workflow.",
-        "Sampling used the SDK TraceIdRatio rule applied by the lab (EXT-15).",
-        "Prompt link via gateway metadata (existing_prompt_name / existing_prompt_version).",
-        "Span tree built with ctx.stage; root is <lesson>/<variant>, not triage.",
-        f"Sample: {n} Banking77 test messages (CC-BY-4.0), stratified by intent, seed 20261130.",
-    ]
-    merged = " ".join(p for p in [existing, *[e for e in extra if e not in existing]] if p)
-
     return Lesson.model_validate(
         {
             "schema_version": 1,
@@ -505,7 +494,7 @@ def build_lesson(results: LessonResults) -> Lesson:
                     },
                 ),
             ],
-            "provenance": results.provenance.model_copy(update={"notes": merged or None}),
+            "provenance": results.provenance,
         }
     )
 
