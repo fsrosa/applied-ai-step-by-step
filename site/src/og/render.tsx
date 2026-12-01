@@ -40,7 +40,6 @@ export interface OgCard {
   readonly deltas: readonly HeadlineDelta[];
   readonly scene: Scene;
   readonly layout: Layout;
-  readonly placeholder: boolean;
 }
 
 function Card({ card }: { card: OgCard }) {
@@ -74,22 +73,6 @@ function Card({ card }: { card: OgCard }) {
             {card.eyebrow && (
               <span style={{ color: P["accent-text"], fontSize: 22, letterSpacing: 3, fontWeight: 600 }}>
                 {card.eyebrow.toUpperCase()}
-              </span>
-            )}
-            {card.placeholder && (
-              <span
-                style={{
-                  color: P.warning,
-                  background: P["warning-tint"],
-                  border: `1px solid ${P.warning}`,
-                  borderRadius: 6,
-                  padding: "2px 10px",
-                  fontSize: 16,
-                  letterSpacing: 2,
-                  fontWeight: 600,
-                }}
-              >
-                ILLUSTRATIVE NUMBERS
               </span>
             )}
           </div>

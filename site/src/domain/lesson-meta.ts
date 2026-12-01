@@ -34,7 +34,7 @@ export function headlineDeltas(lesson: Lesson, max = 2): HeadlineDelta[] {
 }
 
 export function labCommitUrl(provenance: Provenance, repoUrl: string): string | null {
-  if (provenance.placeholder || /^0+$/.test(provenance.lab_commit)) return null;
+  if (/^0+$/.test(provenance.lab_commit)) return null;
   return `${repoUrl}/commit/${provenance.lab_commit}`;
 }
 

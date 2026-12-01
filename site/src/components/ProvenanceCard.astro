@@ -62,7 +62,7 @@ const shortRev = (rev: string) => (rev.length > 12 ? rev.slice(0, 7) : rev);
           <span class="visually-hidden"> (opens in a new tab)</span>
         </a>
       ) : (
-        <span class="prov__sub">{p.placeholder ? "not measured yet" : p.lab_commit}</span>
+        <span class="prov__sub">{p.lab_commit}</span>
       )}
     </dd>
     {p.notes && (

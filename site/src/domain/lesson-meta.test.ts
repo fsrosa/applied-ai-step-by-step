@@ -19,9 +19,14 @@ describe("headline deltas", () => {
 });
 
 describe("provenance links", () => {
-  it("placeholder lessons and all-zero commits get no commit link", () => {
+  it("all-zero commits get no commit link", () => {
     expect(labCommitUrl(exampleLesson.provenance, repo)).toBeNull();
     expect(labCommitUrl({ ...exampleLesson.provenance, placeholder: false }, repo)).toBeNull();
+  });
+
+  it("placeholder lessons still link their lab commit", () => {
+    const provenance = { ...movesAndExitsLesson().provenance, placeholder: true };
+    expect(labCommitUrl(provenance, repo)).toBe(`${repo}/commit/3f9c2ab`);
   });
 
   it("a measured lesson links its lab commit", () => {

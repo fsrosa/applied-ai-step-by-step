@@ -4,7 +4,6 @@ import LessonHeader from "../../components/LessonHeader.astro";
 import LessonPager from "../../components/LessonPager.astro";
 import MetricDefinitions from "../../components/MetricDefinitions.astro";
 import NoscriptTranscript from "../../components/NoscriptTranscript.astro";
-import PlaceholderBanner from "../../components/PlaceholderBanner.astro";
 import ProvenanceCard from "../../components/ProvenanceCard.astro";
 import { highlightSteps } from "../../content/highlight";
 import { lessonPageModel } from "../../content/site-content";
@@ -26,7 +25,6 @@ const seo = lessonSeo(lesson, position, Astro.site?.toString() ?? "http://localh
 ---
 
 <BaseLayout seo={seo} sidebar currentId={id}>
-  {lesson.provenance.placeholder && <PlaceholderBanner />}
   <LessonPlayer client:load lesson={lesson} codeHtml={codeHtml} pager={{ prev, next }}>
     <LessonHeader lesson={lesson} position={position} />
   </LessonPlayer>

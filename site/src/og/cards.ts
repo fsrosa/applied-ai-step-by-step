@@ -18,7 +18,6 @@ export function lessonOgCard(content: SiteContent, id: string): OgCard {
     deltas: headlineDeltas(lesson),
     scene: recap.scene,
     layout: lesson.layout,
-    placeholder: lesson.provenance.placeholder,
   };
 }
 
@@ -30,6 +29,5 @@ export function defaultOgCard(): OgCard {
     deltas: [],
     scene: heroScene,
     layout: heroLayout,
-    placeholder: false,
   };
 }
