@@ -24,6 +24,7 @@ INFO = DatasetInfo(
     redistributable=True,
     hf_repo="allenai/qasper",
     files=(TEST_FILE, VALIDATION_FILE),
+    license_override="CC-BY-4.0 per the AllenAI Qasper release page; the HF card declares none",
 )
 
 ARXIV_INFO = DatasetInfo(

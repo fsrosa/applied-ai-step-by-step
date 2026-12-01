@@ -1,5 +1,14 @@
 # Pinned dataset revisions and file checksums. Written by `lab datasets lock <lesson>`.
 
+[datasets."Lakera/gandalf_ignore_instructions"]
+name = "Lakera/gandalf_ignore_instructions"
+source = "Lakera/gandalf_ignore_instructions"
+revision = "04737b65e90a6794ec227012e4a255a7def6344b"
+license = "MIT"
+
+[datasets."Lakera/gandalf_ignore_instructions".files]
+"data/test-00000-of-00001-bc92128b9288a6d1.parquet" = "56b646d133335ebc535266bd55dbe1b5bee7caa4b95bf49d040684b9b5dd9972"
+
 [datasets."PolyAI/banking77"]
 name = "BANKING77 (Casanueva et al., 2020)"
 source = "PolyAI/banking77"
@@ -8,6 +17,26 @@ license = "CC-BY-4.0"
 
 [datasets."PolyAI/banking77".files]
 "data/test-00000-of-00001.parquet" = "1f40f777c33f0edfa6c530ff84fe2878db6490838c12d22d036f626948905341"
+
+[datasets."allenai/qasper"]
+name = "Qasper (test split, unanimous-answerability subset)"
+source = "allenai/qasper"
+revision = "06806e4608976fc2fac0a090ac425d5b2b29caf4"
+license = "CC-BY-4.0"
+
+[datasets."allenai/qasper".files]
+"qasper/test/0000.parquet" = "206d05a86672dc330a47de4ff95eb0042d5ce0c74a84885bc3d15c36ae67b86e"
+"qasper/validation/0000.parquet" = "089781b91c337d348dd9e8b57cc8adc100ed2d9cab84a6127402bcccf1559222"
+
+[datasets."deepset/prompt-injections"]
+name = "deepset/prompt-injections"
+source = "deepset/prompt-injections"
+revision = "4f61ecb038e9c3fb77e21034b22511b523772cdd"
+license = "Apache-2.0"
+
+[datasets."deepset/prompt-injections".files]
+"data/test-00000-of-00001-701d16158af87368.parquet" = "39ac797cabc157eeed58435a08593b2952bb6cb16fc394a2d383f447cc7b246e"
+"data/train-00000-of-00001-9564e8b05b4757ab.parquet" = "2e10bc7ab30f542c97e4e83e2a5683000b5057d25ec10908784c631d44124c04"
 
 [datasets."enelpol/rag-mini-bioasq"]
 name = "BioASQ Task 11b (rag-mini-bioasq subset)"
@@ -30,6 +59,29 @@ license = "Apache-2.0"
 "BFCL_v3_simple.json" = "fbc37b2ad252bf9af985582e0e07b456173fe627d957491472ea9cef5fb83158"
 "possible_answer/BFCL_v3_multiple.json" = "244e00ce9395df948bcafc7bee64e8f9c87ef70887587d83cae45b13699f3047"
 "possible_answer/BFCL_v3_simple.json" = "2911a2bc00df82c4f999ffa64fedb0164cb88e96212ffa5972087eb91fd496ee"
+
+[datasets."https://github.com/budzianowski/multiwoz"]
+name = "MultiWOZ 2.1 (test goals)"
+source = "https://github.com/budzianowski/multiwoz"
+revision = "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b"
+license = "MIT"
+
+[datasets."https://github.com/budzianowski/multiwoz".files]
+"https://github.com/budzianowski/multiwoz/raw/fe0c8e65cfcd8462bd33c86e35f21addc84ca82b/data/MultiWOZ_2.1.zip" = "8db3f6afe591383b8523b271f07727693e73012ecce47f3ac7987191e09b7523"
+"https://github.com/budzianowski/multiwoz/raw/fe0c8e65cfcd8462bd33c86e35f21addc84ca82b/db/train_db.json" = "4818e735bae20690f6d0d06bb2ae8eec1981c0b680258a970dc01c9073f3fec9"
+
+[datasets."https://github.com/sierra-research/tau-bench"]
+name = "τ-bench retail (test tasks)"
+source = "https://github.com/sierra-research/tau-bench"
+revision = "59a200c6d575d595120f1cb70fea53cef0632f6b"
+license = "MIT"
+
+[datasets."https://github.com/sierra-research/tau-bench".files]
+"https://raw.githubusercontent.com/sierra-research/tau-bench/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/envs/retail/data/orders.json" = "2598a12586d28f2d6bd16bc86f4c800029b6af18e0abb5c475ef5c869c11ced1"
+"https://raw.githubusercontent.com/sierra-research/tau-bench/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/envs/retail/data/products.json" = "a9eabcc1a9742c5f5288c2779acce52b9308423383ed24706bbaf0889f762a0f"
+"https://raw.githubusercontent.com/sierra-research/tau-bench/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/envs/retail/data/users.json" = "6f4fd104cc5e80b92166c4035315c31532c6cea52a90dcdf18425ee7f87c2b82"
+"https://raw.githubusercontent.com/sierra-research/tau-bench/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/envs/retail/tasks_test.py" = "6f09468923c6cfb6162e94fe659264d6aee70816c18d51278fb4a581db7765a4"
+"https://raw.githubusercontent.com/sierra-research/tau-bench/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/envs/retail/wiki.md" = "d539fd2a46a8b8dd2e934ff9ed92f43e9f6b56bc7a718db8d2803ba8ad8f6bf7"
 
 [datasets."mteb/summeval"]
 name = "SummEval (Fabbri et al., 2021), MTEB copy"
