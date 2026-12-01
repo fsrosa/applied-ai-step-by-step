@@ -1,5 +1,14 @@
 # Pinned dataset revisions and file checksums. Written by `lab datasets lock <lesson>`.
 
+[datasets."PolyAI/banking77"]
+name = "BANKING77 (Casanueva et al., 2020)"
+source = "PolyAI/banking77"
+revision = "1846984189f2bc0ac51c6fc3a600fa9e1714e0c6"
+license = "CC-BY-4.0"
+
+[datasets."PolyAI/banking77".files]
+"data/test-00000-of-00001.parquet" = "1f40f777c33f0edfa6c530ff84fe2878db6490838c12d22d036f626948905341"
+
 [datasets."enelpol/rag-mini-bioasq"]
 name = "BioASQ Task 11b (rag-mini-bioasq subset)"
 source = "enelpol/rag-mini-bioasq"
