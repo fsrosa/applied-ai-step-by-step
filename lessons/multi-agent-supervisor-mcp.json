@@ -1,0 +1,2492 @@
+{
+  "schema_version": 1,
+  "id": "multi-agent-supervisor-mcp",
+  "title": "Multi-agent with supervisor and MCP",
+  "summary": "Four travel domains behind four MCP servers. One agent versus a supervisor with specialist workers on MultiWOZ goals, and a triage router that keeps multi-agent for the tasks that need it.",
+  "level": "advanced",
+  "minutes": 13,
+  "layout": {
+    "cols": 7,
+    "rows": 4
+  },
+  "metrics": [
+    {
+      "id": "success_rate",
+      "label": "Tasks solved",
+      "description": "Share of goals where every domain is satisfied: the booked or named venue matches all goal constraints in the MultiWOZ database, booking details match, and requested details and booking references appear in the reply.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "llm_calls_per_request",
+      "label": "LLM calls / task",
+      "description": "Mean model calls per task across all agents, triage included.",
+      "format": "decimal",
+      "precision": 2,
+      "unit": "calls",
+      "better": "down"
+    },
+    {
+      "id": "tool_calls_per_task",
+      "label": "Tool calls / task",
+      "description": "Mean domain tool calls per task (find, get, book). Handoffs are not counted here.",
+      "format": "decimal",
+      "precision": 1,
+      "unit": "calls",
+      "better": "down"
+    },
+    {
+      "id": "handoffs_per_task",
+      "label": "Handoffs / task",
+      "description": "Mean delegations from the supervisor or router to a worker per task; 0 for a single agent.",
+      "format": "decimal",
+      "precision": 1,
+      "unit": "handoffs",
+      "better": "down"
+    },
+    {
+      "id": "tokens_per_request",
+      "label": "Tokens / task",
+      "description": "Mean prompt + completion tokens over all model calls of a task.",
+      "format": "integer",
+      "precision": 0,
+      "unit": "tokens",
+      "better": "down"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median end-to-end request time, semantic retries included.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "tool_ms_p50",
+      "label": "Tool call p50",
+      "description": "Median time of one domain tool call as seen by the agent, pooled over all calls: in-process function, or MCP round trip over stdio with a persistent session. Handoffs are timed separately and are not included.",
+      "format": "duration_ms",
+      "precision": 1,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k tasks",
+      "description": "Mean model cost of 1,000 tasks at OpenCode Go list prices, cached-prompt discount included.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "What MCP changes, and what it does not",
+      "step": "mcp-servers"
+    },
+    {
+      "text": "How a supervisor delegates to specialist workers",
+      "step": "supervisor"
+    },
+    {
+      "text": "The coordination tax on tasks that need no coordination",
+      "step": "simple-supervisor"
+    },
+    {
+      "text": "Routing by task shape instead of supervisor-always",
+      "step": "triage-router"
+    }
+  ],
+  "steps": [
+    {
+      "id": "one-agent",
+      "short": "One agent",
+      "chapter": "problem",
+      "title": "One travel agent, four domains, ten tools",
+      "body": [
+        "Each task is a MultiWOZ goal from a traveller in Cambridge. For example: *an expensive Chinese restaurant in the north for one at 16:45 on Tuesday, and a train from Bishops Stortford arriving by 12:45*. The dataset ships the venue and timetable databases for restaurants, hotels, attractions and trains.",
+        "The baseline is one agent holding all 10 tools as plain Python functions. A task counts as solved when every booking matches the goal's constraints in the database, the requested details (phone, postcode, fee) are in the reply, and booking references are quoted. One agent solves **0%** of 24 tasks with **2.00 calls** model calls each."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Ten tools is not tool sprawl. The question here is narrower: when does splitting the agent pay for itself?"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Single ReAct agent, 10 in-process tools"
+        },
+        {
+          "op": "add",
+          "text": "Deterministic scoring against the MultiWOZ databases"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "@tool\ndef find_restaurants(area: str | None = None, food: str | None = None,\n                     pricerange: str | None = None, name: str | None = None) -> list[dict]:\n    \"\"\"Search Cambridge restaurants. Returns at most 5 matches.\"\"\"\n    return DB.search_restaurants(area=area, food=food, pricerange=pricerange, name=name)[:5]\n\n\n@tool\ndef book_restaurant(name: str, people: int, day: str, time: str) -> str:\n    \"\"\"Book a table. Returns a booking reference or an error.\"\"\"\n    return DB.book(\"restaurant\", name=name, people=people, day=day, time=time)\n\n\nagent = create_agent(model=ctx.chat_model(\"generator\"),\n                     tools=ALL_TOOLS, system_prompt=TRAVEL_PROMPT)\n",
+        "caption": "A domain tool is a plain function"
+      },
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 2.0,
+        "tool_calls_per_task": 0.0,
+        "handoffs_per_task": 0.0,
+        "tokens_per_request": 2602.083333,
+        "latency_p50_ms": 890.7,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.392562
+      },
+      "measurement": {
+        "variant": "single_inproc",
+        "sample_size": 24
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Travel agent",
+            "sublabel": "10 tools · ReAct",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "10 tools in one prompt",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "t_restaurant",
+            "kind": "tool",
+            "label": "Restaurant tools",
+            "sublabel": "find · get · book",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "t_hotel",
+            "kind": "tool",
+            "label": "Hotel tools",
+            "sublabel": "find · get · book",
+            "col": 2,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "t_attraction",
+            "kind": "tool",
+            "label": "Attraction tools",
+            "sublabel": "find · get",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "t_train",
+            "kind": "tool",
+            "label": "Train tools",
+            "sublabel": "find · book",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-agent",
+            "source": "user",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-t_restaurant",
+            "source": "agent",
+            "target": "t_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-t_hotel",
+            "source": "agent",
+            "target": "t_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-t_attraction",
+            "source": "agent",
+            "target": "t_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-t_train",
+            "source": "agent",
+            "target": "t_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "agent"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Done.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "find_restaurants",
+            "path": [
+              "agent",
+              "t_restaurant"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rows",
+            "path": [
+              "t_restaurant",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "book_restaurant",
+            "path": [
+              "agent",
+              "t_restaurant"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "t_restaurant",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "find_trains",
+            "path": [
+              "agent",
+              "t_train"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "trains",
+            "path": [
+              "t_train",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "book_train",
+            "path": [
+              "agent",
+              "t_train"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "tref",
+            "path": [
+              "t_train",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "user"
+            ],
+            "kind": "response",
+            "label": "bookings + details",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "mcp-servers",
+      "short": "Tools behind MCP",
+      "chapter": "technique",
+      "title": "Move each domain's tools behind its own MCP server",
+      "body": [
+        "Each domain now runs as its own MCP server: a Python process built with the official `mcp` SDK and speaking JSON-RPC over stdio. The agent discovers the tools with `list_tools` at start-up. Tool names, schemas and prompts are identical to step 1, and a test asserts it.",
+        "The model sees the same input, so behaviour stays within noise: success 0% versus 0%, inside the noise at n = 24, **2,642 tokens** tokens per task. What changes is the tool round trip, **0.0 ms** at p50 against **0.0 ms** in-process. Who owns and deploys the tools changes too."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "MCP is a deployment and ownership boundary. It does not make the model smarter, and it should not make it worse."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "4 MCP servers over stdio: restaurant, hotel, attraction, train"
+        },
+        {
+          "op": "update",
+          "text": "Tools discovered at start-up via list_tools"
+        },
+        {
+          "op": "remove",
+          "text": "In-process tool functions"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "# servers/restaurant.py\nfrom mcp.server.mcpserver import MCPServer\n\nmcp = MCPServer(\"restaurant\")\n\n@mcp.tool()\ndef find_restaurants(area: str | None = None, food: str | None = None,\n                     pricerange: str | None = None, name: str | None = None) -> str:\n    \"\"\"Search Cambridge restaurants. Returns at most 5 matches.\"\"\"\n    return DB.find_restaurants(area=area, food=food, pricerange=pricerange, name=name)\n\nif __name__ == \"__main__\":\n    mcp.run(transport=\"stdio\")\n\n\n# lab side: open each session once per run, not once per call\nparams = StdioServerParameters(command=\"python\", args=[\"-m\", SERVER_MODULE[\"restaurant\"]])\nasync with stdio_client(params) as (read, write), ClientSession(read, write) as session:\n    await session.initialize()\n    tools = await load_session_tools(session)\n",
+        "caption": "One MCP server per domain; one persistent session per server"
+      },
+      "in_production": [
+        "I reach for MCP when tools belong to different teams or are reused by several agents and clients: one server per system of record, versioned schemas, its own auth and its own logs. For one agent calling its own functions, an MCP hop is indirection with nothing to show for it.",
+        "Keep MCP sessions open for the life of the agent process. Spawning a stdio server per call looks fine in a demo and turns into seconds of latency under load."
+      ],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 2.0,
+        "tool_calls_per_task": 0.0,
+        "handoffs_per_task": 0.0,
+        "tokens_per_request": 2642.083333,
+        "latency_p50_ms": 848.45,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.398562
+      },
+      "measurement": {
+        "variant": "single_mcp",
+        "sample_size": 24
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Travel agent",
+            "sublabel": "10 tools · ReAct",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "tool p50 0.0 ms",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-agent",
+            "source": "user",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_restaurant",
+            "source": "agent",
+            "target": "mcp_restaurant",
+            "label": "JSON-RPC · stdio",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_hotel",
+            "source": "agent",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_attraction",
+            "source": "agent",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_train",
+            "source": "agent",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "agent"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Done.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "find",
+            "path": [
+              "agent",
+              "mcp_restaurant"
+            ],
+            "kind": "request",
+            "label": "call_tool find_restaurants",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rows",
+            "path": [
+              "mcp_restaurant",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "book",
+            "path": [
+              "agent",
+              "mcp_restaurant"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "mcp_restaurant",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "find_t",
+            "path": [
+              "agent",
+              "mcp_train"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "trains",
+            "path": [
+              "mcp_train",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "book_t",
+            "path": [
+              "agent",
+              "mcp_train"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "tref",
+            "path": [
+              "mcp_train",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "user"
+            ],
+            "kind": "response",
+            "label": "bookings + details",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "mcp",
+            "label": "MCP servers · stdio",
+            "members": [
+              "mcp_restaurant",
+              "mcp_hotel",
+              "mcp_attraction",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor",
+      "short": "Supervisor",
+      "chapter": "technique",
+      "title": "A supervisor that delegates to one worker per domain",
+      "body": [
+        "The single agent becomes a supervisor and four workers. The supervisor has no domain tools. It has one handoff tool per worker, such as `ask_restaurant_worker(request)`, and it writes the final reply. Each worker is a small agent bound only to its own MCP server, with a domain prompt.",
+        "On all 24 tasks: success 0% versus 0%, inside the noise at n = 24, **4.0 handoffs** handoffs and **14.00 calls** model calls per task (one agent needed 2.00 calls), **5,600 tokens** tokens. Every handoff is a worker loop plus a supervisor turn to read its report."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "The supervisor re-reads every worker report. Multi-agent cost grows with handoffs, not with tools."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Supervisor with 4 handoff tools"
+        },
+        {
+          "op": "add",
+          "text": "4 workers, each bound to one MCP server"
+        },
+        {
+          "op": "remove",
+          "text": "Single agent with all tools"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def handoff_tool(worker, domain: str):\n    @tool(f\"ask_{domain}_worker\",\n          description=f\"Delegate one self-contained {domain} request to the specialist.\")\n    async def ask(request: str) -> str:\n        out = await worker.ainvoke({\"messages\": [(\"user\", request)]},\n                                   {\"recursion_limit\": 14})\n        return out[\"messages\"][-1].content  # the worker's report\n\n    return ask\n\n\nworkers = {d: create_agent(model=ctx.chat_model(\"generator\"),\n                           tools=mcp_tools[d], system_prompt=WORKER_PROMPTS[d])\n           for d in DOMAINS}\n\nsupervisor = create_agent(model=ctx.chat_model(\"generator\"),\n                          tools=[handoff_tool(w, d) for d, w in workers.items()],\n                          system_prompt=SUPERVISOR_PROMPT)\n",
+        "caption": "Handoffs are just tools that run another agent"
+      },
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 14.0,
+        "tool_calls_per_task": 1.0,
+        "handoffs_per_task": 4.0,
+        "tokens_per_request": 5600.0,
+        "latency_p50_ms": 6721.15,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.8787
+      },
+      "measurement": {
+        "variant": "supervisor",
+        "sample_size": 24
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "supervisor",
+            "kind": "agent",
+            "label": "Supervisor",
+            "sublabel": "4 handoff tools",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "4.0 handoffs / task",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "w_restaurant",
+            "kind": "agent",
+            "label": "Restaurant worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 0,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "w_hotel",
+            "kind": "agent",
+            "label": "Hotel worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 2,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_attraction",
+            "kind": "agent",
+            "label": "Attraction worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_train",
+            "kind": "agent",
+            "label": "Train worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 6,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-supervisor",
+            "source": "user",
+            "target": "supervisor",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_restaurant",
+            "source": "supervisor",
+            "target": "w_restaurant",
+            "label": "handoff",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_hotel",
+            "source": "supervisor",
+            "target": "w_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_attraction",
+            "source": "supervisor",
+            "target": "w_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_train",
+            "source": "supervisor",
+            "target": "w_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_restaurant-mcp_restaurant",
+            "source": "w_restaurant",
+            "target": "mcp_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_hotel-mcp_hotel",
+            "source": "w_hotel",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_attraction-mcp_attraction",
+            "source": "w_attraction",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_train-mcp_train",
+            "source": "w_train",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "supervisor"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ask_r",
+            "path": [
+              "supervisor",
+              "w_restaurant"
+            ],
+            "kind": "request",
+            "label": "ask_restaurant_worker",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "find_r",
+            "path": [
+              "w_restaurant",
+              "mcp_restaurant"
+            ],
+            "kind": "request",
+            "label": "find + book",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "ref_r",
+            "path": [
+              "mcp_restaurant",
+              "w_restaurant"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "report_r",
+            "path": [
+              "w_restaurant",
+              "supervisor"
+            ],
+            "kind": "response",
+            "label": "report",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "ask_t",
+            "path": [
+              "supervisor",
+              "w_train"
+            ],
+            "kind": "request",
+            "label": "ask_train_worker",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "find_t",
+            "path": [
+              "w_train",
+              "mcp_train"
+            ],
+            "kind": "request",
+            "label": "find + book",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "ref_t",
+            "path": [
+              "mcp_train",
+              "w_train"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "report_t",
+            "path": [
+              "w_train",
+              "supervisor"
+            ],
+            "kind": "response",
+            "label": "report",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "supervisor",
+              "user"
+            ],
+            "kind": "response",
+            "label": "combined reply",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "team_restaurant",
+            "label": "Restaurant team",
+            "members": [
+              "w_restaurant",
+              "mcp_restaurant"
+            ]
+          },
+          {
+            "id": "team_hotel",
+            "label": "Hotel team",
+            "members": [
+              "w_hotel",
+              "mcp_hotel"
+            ]
+          },
+          {
+            "id": "team_attraction",
+            "label": "Attraction team",
+            "members": [
+              "w_attraction",
+              "mcp_attraction"
+            ]
+          },
+          {
+            "id": "team_train",
+            "label": "Train team",
+            "members": [
+              "w_train",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "simple-single",
+      "short": "1-domain: one agent",
+      "chapter": "tradeoff",
+      "title": "Half the tasks touch one domain, and one agent handles them",
+      "body": [
+        "MultiWOZ goals come in two shapes, so the sample is stratified: 12 goals touch one domain and 12 touch two. This step and the next show only the one-domain half.",
+        "Here the single MCP agent solves **0%** with **2.00 calls** model calls, at **$0.39** per 1,000 tasks."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Read the slice, not the average. Averages hide where an architecture pays and where it only costs."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Slice: one-domain goals only (same runs as step 2)"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 2.0,
+        "tool_calls_per_task": 0.0,
+        "handoffs_per_task": 0.0,
+        "tokens_per_request": 2582.333333,
+        "latency_p50_ms": 863.6,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.3896
+      },
+      "measurement": {
+        "variant": "single_mcp_one",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Travel agent",
+            "sublabel": "10 tools · ReAct",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "1 domain",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-agent",
+            "source": "user",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_restaurant",
+            "source": "agent",
+            "target": "mcp_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_hotel",
+            "source": "agent",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_attraction",
+            "source": "agent",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-mcp_train",
+            "source": "agent",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "agent"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "Done.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "find",
+            "path": [
+              "agent",
+              "mcp_hotel"
+            ],
+            "kind": "request",
+            "label": "find_hotels",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "rows",
+            "path": [
+              "mcp_hotel",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "book",
+            "path": [
+              "agent",
+              "mcp_hotel"
+            ],
+            "kind": "request",
+            "label": "book_hotel",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "mcp_hotel",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "user"
+            ],
+            "kind": "response",
+            "label": "booking + details",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "mcp",
+            "label": "MCP servers · stdio",
+            "members": [
+              "mcp_restaurant",
+              "mcp_hotel",
+              "mcp_attraction",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "simple-supervisor",
+      "short": "1-domain: supervisor",
+      "chapter": "tradeoff",
+      "title": "The same one-domain tasks through the supervisor",
+      "body": [
+        "With only one worker to call, the supervisor still spends a turn delegating and a turn reading the report: **14.00 calls** model calls against **2.00 calls**, and **$0.86** against **$0.39** per 1,000 tasks. Success 0% versus 0%, inside the noise at n = 12.",
+        "On the two-domain half the comparison is 0% for one agent and 0% for the supervisor. That half is where any benefit of specialisation would have to show up."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Multi-agent is not worth it when one prompt can hold the whole job. You pay the coordination tax on every request."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "Slice: one-domain goals through the supervisor (same runs as step 3)"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 14.0,
+        "tool_calls_per_task": 1.0,
+        "handoffs_per_task": 4.0,
+        "tokens_per_request": 5450.833333,
+        "latency_p50_ms": 6736.35,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.856325
+      },
+      "measurement": {
+        "variant": "supervisor_one",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "supervisor",
+            "kind": "agent",
+            "label": "Supervisor",
+            "sublabel": "4 handoff tools",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "1 worker, 2 extra turns",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "w_restaurant",
+            "kind": "agent",
+            "label": "Restaurant worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_hotel",
+            "kind": "agent",
+            "label": "Hotel worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "w_attraction",
+            "kind": "agent",
+            "label": "Attraction worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_train",
+            "kind": "agent",
+            "label": "Train worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 6,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-supervisor",
+            "source": "user",
+            "target": "supervisor",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_restaurant",
+            "source": "supervisor",
+            "target": "w_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_hotel",
+            "source": "supervisor",
+            "target": "w_hotel",
+            "label": "handoff",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_attraction",
+            "source": "supervisor",
+            "target": "w_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_train",
+            "source": "supervisor",
+            "target": "w_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_restaurant-mcp_restaurant",
+            "source": "w_restaurant",
+            "target": "mcp_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_hotel-mcp_hotel",
+            "source": "w_hotel",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_attraction-mcp_attraction",
+            "source": "w_attraction",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_train-mcp_train",
+            "source": "w_train",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "supervisor"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "supervisor",
+              "w_hotel"
+            ],
+            "kind": "request",
+            "label": "ask_hotel_worker",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "find",
+            "path": [
+              "w_hotel",
+              "mcp_hotel"
+            ],
+            "kind": "request",
+            "label": "find + book",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "mcp_hotel",
+              "w_hotel"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "report",
+            "path": [
+              "w_hotel",
+              "supervisor"
+            ],
+            "kind": "response",
+            "label": "report",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "supervisor",
+              "user"
+            ],
+            "kind": "response",
+            "label": "reply (restated)",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "team_restaurant",
+            "label": "Restaurant team",
+            "members": [
+              "w_restaurant",
+              "mcp_restaurant"
+            ]
+          },
+          {
+            "id": "team_hotel",
+            "label": "Hotel team",
+            "members": [
+              "w_hotel",
+              "mcp_hotel"
+            ]
+          },
+          {
+            "id": "team_attraction",
+            "label": "Attraction team",
+            "members": [
+              "w_attraction",
+              "mcp_attraction"
+            ]
+          },
+          {
+            "id": "team_train",
+            "label": "Train team",
+            "members": [
+              "w_train",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "triage-router",
+      "short": "Triage router",
+      "chapter": "technique",
+      "title": "Route by task shape: one-domain tasks skip the supervisor",
+      "body": [
+        "One cheap structured-output call classifies which domains a request touches. One domain goes straight to that worker, which answers the traveller. Two or more go to the supervisor.",
+        "On all 24 tasks this costs **$0.54** per 1,000 tasks against **$0.88** for supervisor-always, and success 0% versus 0%, inside the noise at n = 24. Triage picked the wrong domain set for 0% of tasks; it is scored against the goal's domains."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Route on cheap, checkable signals first. Spend coordination only where the task needs it."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Triage call returns {domains: [...]} via JSON schema"
+        },
+        {
+          "op": "update",
+          "text": "One-domain tasks go to the worker directly"
+        },
+        {
+          "op": "update",
+          "text": "Multi-domain tasks go to the supervisor"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class Triage(BaseModel):\n    domains: list[Literal[\"restaurant\", \"hotel\", \"attraction\", \"train\"]]\n\ntriage = ctx.chat_model(\"generator\").with_structured_output(Triage, method=\"json_schema\")\n\n\nasync def handle(request: str) -> str:\n    domains = set((await triage.ainvoke([(\"system\", TRIAGE_PROMPT),\n                                         (\"user\", request)])).domains)\n    if len(domains) == 1:\n        agent = workers[domains.pop()]  # skip the supervisor\n    else:\n        agent = supervisor\n    out = await agent.ainvoke({\"messages\": [(\"user\", request)]})\n    return out[\"messages\"][-1].content\n",
+        "caption": "A router in front of the supervisor"
+      },
+      "in_production": [
+        "Many multi-agent designs would be cheaper and easier to debug as one agent plus a router. I split when prompts start to conflict (different policies per domain), when a toolset is owned by another team, or when a worker needs a different model or different permissions. Each worker then gets its own eval set, so a regression points at one owner."
+      ],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 9.0,
+        "tool_calls_per_task": 0.5,
+        "handoffs_per_task": 2.5,
+        "tokens_per_request": 3448.916667,
+        "latency_p50_ms": 4157.2,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.541356
+      },
+      "measurement": {
+        "variant": "routed",
+        "sample_size": 24
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "router",
+            "kind": "service",
+            "label": "Triage",
+            "sublabel": "1 call · JSON schema",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "0% misrouted",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "supervisor",
+            "kind": "agent",
+            "label": "Supervisor",
+            "sublabel": "4 handoff tools",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_restaurant",
+            "kind": "agent",
+            "label": "Restaurant worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_hotel",
+            "kind": "agent",
+            "label": "Hotel worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 2,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "w_attraction",
+            "kind": "agent",
+            "label": "Attraction worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_train",
+            "kind": "agent",
+            "label": "Train worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 6,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-router",
+            "source": "user",
+            "target": "router",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "router-supervisor",
+            "source": "router",
+            "target": "supervisor",
+            "label": "2+ domains",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_restaurant",
+            "source": "router",
+            "target": "w_restaurant",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_hotel",
+            "source": "router",
+            "target": "w_hotel",
+            "label": "1 domain: direct",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_attraction",
+            "source": "router",
+            "target": "w_attraction",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_train",
+            "source": "router",
+            "target": "w_train",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_restaurant",
+            "source": "supervisor",
+            "target": "w_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_hotel",
+            "source": "supervisor",
+            "target": "w_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_attraction",
+            "source": "supervisor",
+            "target": "w_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_train",
+            "source": "supervisor",
+            "target": "w_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_restaurant-mcp_restaurant",
+            "source": "w_restaurant",
+            "target": "mcp_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_hotel-mcp_hotel",
+            "source": "w_hotel",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_attraction-mcp_attraction",
+            "source": "w_attraction",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_train-mcp_train",
+            "source": "w_train",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "hgoal",
+            "path": [
+              "user",
+              "router"
+            ],
+            "kind": "request",
+            "label": "hotel goal",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "direct",
+            "path": [
+              "router",
+              "w_hotel"
+            ],
+            "kind": "request",
+            "label": "1 domain: direct",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "find",
+            "path": [
+              "w_hotel",
+              "mcp_hotel"
+            ],
+            "kind": "request",
+            "label": "find + book",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "ref",
+            "path": [
+              "mcp_hotel",
+              "w_hotel"
+            ],
+            "kind": "response",
+            "label": "ref",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "w_hotel",
+              "router",
+              "user"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "rtgoal",
+            "path": [
+              "user",
+              "router"
+            ],
+            "kind": "request",
+            "label": "restaurant + train goal",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "multi",
+            "path": [
+              "router",
+              "supervisor"
+            ],
+            "kind": "request",
+            "label": "2 domains",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "ask_r",
+            "path": [
+              "supervisor",
+              "w_restaurant"
+            ],
+            "kind": "request",
+            "label": "handoff",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "report_r",
+            "path": [
+              "w_restaurant",
+              "supervisor"
+            ],
+            "kind": "response",
+            "label": "report",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "ask_t",
+            "path": [
+              "supervisor",
+              "w_train"
+            ],
+            "kind": "request",
+            "label": "handoff",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "report_t",
+            "path": [
+              "w_train",
+              "supervisor"
+            ],
+            "kind": "response",
+            "label": "report",
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          },
+          {
+            "id": "combined",
+            "path": [
+              "supervisor",
+              "router",
+              "user"
+            ],
+            "kind": "response",
+            "label": "combined reply",
+            "payload": null,
+            "order": 11,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "team_restaurant",
+            "label": "Restaurant team",
+            "members": [
+              "w_restaurant",
+              "mcp_restaurant"
+            ]
+          },
+          {
+            "id": "team_hotel",
+            "label": "Hotel team",
+            "members": [
+              "w_hotel",
+              "mcp_hotel"
+            ]
+          },
+          {
+            "id": "team_attraction",
+            "label": "Attraction team",
+            "members": [
+              "w_attraction",
+              "mcp_attraction"
+            ]
+          },
+          {
+            "id": "team_train",
+            "label": "Train team",
+            "members": [
+              "w_train",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Split for ownership, route for cost",
+      "body": [
+        "The tools stayed the same across three architectures. MCP moved ownership without changing behaviour. The supervisor cost $0.88 per 1,000 tasks against $0.40 for one agent, and on one-domain tasks that bought nothing measurable. Triage keeps the supervisor for the tasks that span domains.",
+        "Sample: 24 MultiWOZ 2.1 test goals (12 one-domain, 12 two-domain), one pass, the small model everywhere. At this size success rates carry intervals of about ±7 points. The cost and call-count differences are the robust result."
+      ],
+      "callout": null,
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "llm_calls_per_request": 9.0,
+        "tool_calls_per_task": 0.5,
+        "handoffs_per_task": 2.5,
+        "tokens_per_request": 3448.916667,
+        "latency_p50_ms": 4157.2,
+        "tool_ms_p50": 0.0,
+        "cost_per_1k_usd": 0.541356
+      },
+      "measurement": {
+        "variant": "routed",
+        "sample_size": 24
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "user",
+            "kind": "client",
+            "label": "Traveller",
+            "sublabel": "MultiWOZ goal",
+            "col": 0,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "router",
+            "kind": "service",
+            "label": "Triage",
+            "sublabel": "1 call · JSON schema",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "$0.54 / 1k tasks",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "supervisor",
+            "kind": "agent",
+            "label": "Supervisor",
+            "sublabel": "4 handoff tools",
+            "col": 3,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "w_restaurant",
+            "kind": "agent",
+            "label": "Restaurant worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 0,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_hotel",
+            "kind": "agent",
+            "label": "Hotel worker",
+            "sublabel": "3 tools · ≤ 6 turns",
+            "col": 2,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_attraction",
+            "kind": "agent",
+            "label": "Attraction worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "w_train",
+            "kind": "agent",
+            "label": "Train worker",
+            "sublabel": "2 tools · ≤ 6 turns",
+            "col": 6,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_restaurant",
+            "kind": "mcp_server",
+            "label": "Restaurant MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 0,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_hotel",
+            "kind": "mcp_server",
+            "label": "Hotel MCP",
+            "sublabel": "stdio · 3 tools",
+            "col": 2,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_attraction",
+            "kind": "mcp_server",
+            "label": "Attraction MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 4,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "mcp_train",
+            "kind": "mcp_server",
+            "label": "Train MCP",
+            "sublabel": "stdio · 2 tools",
+            "col": 6,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "user-router",
+            "source": "user",
+            "target": "router",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "router-supervisor",
+            "source": "router",
+            "target": "supervisor",
+            "label": "2+ domains",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_restaurant",
+            "source": "router",
+            "target": "w_restaurant",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_hotel",
+            "source": "router",
+            "target": "w_hotel",
+            "label": "1 domain: direct",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_attraction",
+            "source": "router",
+            "target": "w_attraction",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "router-w_train",
+            "source": "router",
+            "target": "w_train",
+            "label": null,
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_restaurant",
+            "source": "supervisor",
+            "target": "w_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_hotel",
+            "source": "supervisor",
+            "target": "w_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_attraction",
+            "source": "supervisor",
+            "target": "w_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "supervisor-w_train",
+            "source": "supervisor",
+            "target": "w_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_restaurant-mcp_restaurant",
+            "source": "w_restaurant",
+            "target": "mcp_restaurant",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_hotel-mcp_hotel",
+            "source": "w_hotel",
+            "target": "mcp_hotel",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_attraction-mcp_attraction",
+            "source": "w_attraction",
+            "target": "mcp_attraction",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "w_train-mcp_train",
+            "source": "w_train",
+            "target": "mcp_train",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "goal",
+            "path": [
+              "user",
+              "router"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "direct",
+            "path": [
+              "router",
+              "w_hotel"
+            ],
+            "kind": "request",
+            "label": "1 domain",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "w_hotel",
+              "router",
+              "user"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "goal2",
+            "path": [
+              "user",
+              "router"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "multi",
+            "path": [
+              "router",
+              "supervisor"
+            ],
+            "kind": "request",
+            "label": "2+ domains",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply2",
+            "path": [
+              "supervisor",
+              "router",
+              "user"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "team_restaurant",
+            "label": "Restaurant team",
+            "members": [
+              "w_restaurant",
+              "mcp_restaurant"
+            ]
+          },
+          {
+            "id": "team_hotel",
+            "label": "Hotel team",
+            "members": [
+              "w_hotel",
+              "mcp_hotel"
+            ]
+          },
+          {
+            "id": "team_attraction",
+            "label": "Attraction team",
+            "members": [
+              "w_attraction",
+              "mcp_attraction"
+            ]
+          },
+          {
+            "id": "team_train",
+            "label": "Train team",
+            "members": [
+              "w_train",
+              "mcp_train"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": true,
+    "run_date": "2026-11-30",
+    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "models": [
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "MultiWOZ 2.1 (test goals)",
+        "url": "https://github.com/budzianowski/multiwoz",
+        "license": "MIT",
+        "subset": "test goals over restaurant/hotel/attraction/train, no failure branches",
+        "sample_size": 24,
+        "revision": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b"
+      }
+    ],
+    "notes": "One pass per sample, n = 24 per step (stratified), seed 707. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Goal messages are rewritten from second to first person with a fixed regex table. Bookings are stateless (deterministic references); scoring reads them from the tool trace. MCP sessions stay open for the whole run (persistent ClientSession per domain). Costs at OpenCode Go list prices. MCP tools load via ClientSession (mcp 2.3 MCPServer; adapters 0.3 still import the removed fastmcp path). Step variant single_mcp_one is single_mcp restricted to one_domain (n = 12). Step variant supervisor_one is supervisor restricted to one_domain (n = 12). Step variant single_mcp_multi is single_mcp restricted to two_domain (n = 12). Step variant supervisor_multi is supervisor restricted to two_domain (n = 12). Step variant routed_one is routed restricted to one_domain (n = 12). Step variant routed_multi is routed restricted to two_domain (n = 12)."
+  }
+}

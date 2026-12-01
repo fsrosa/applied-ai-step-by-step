@@ -1,0 +1,1894 @@
+{
+  "schema_version": 1,
+  "id": "observability-langfuse",
+  "title": "Observability with Langfuse",
+  "summary": "A prompt change made a two-step support app slower and pricier. Traces, cost per trace and prompt versions in Langfuse show which step and which version, and the fix is a label move.",
+  "level": "intermediate",
+  "minutes": 10,
+  "layout": {
+    "cols": 6,
+    "rows": 3
+  },
+  "metrics": [
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median end-to-end request time for the triage pipeline.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "latency_p95_ms",
+      "label": "Latency p95",
+      "description": "95th percentile end-to-end request time (n ≥ 20).",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "classify_p50_ms",
+      "label": "Classify span p50",
+      "description": "Median classify-span duration from Langfuse observations (complete traces only).",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "draft_p50_ms",
+      "label": "Draft span p50",
+      "description": "Median draft-span duration from Langfuse observations (complete traces only).",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k requests",
+      "description": "Model cost of 1,000 triage requests at OpenCode Go list prices (classifier + drafter).",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "intent_accuracy",
+      "label": "Intent accuracy",
+      "description": "Share of messages whose predicted intent matches the Banking77 gold label.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "traced_share",
+      "label": "Requests traced",
+      "description": "Share of requests whose Langfuse trace has the root, three stage spans and two generations with usage.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "prompt_linked_share",
+      "label": "Prompt-linked calls",
+      "description": "Share of lab LLM calls whose Langfuse generation carries a prompt name and version.",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    }
+  ],
+  "goals": [
+    {
+      "text": "What gateway logs can and cannot tell you",
+      "step": "incident"
+    },
+    {
+      "text": "One trace per request, one span per step",
+      "step": "request-traces"
+    },
+    {
+      "text": "Cost per trace, checked against your own pricing",
+      "step": "cost-per-trace"
+    },
+    {
+      "text": "Tying every LLM call to a prompt version",
+      "step": "prompt-versions"
+    },
+    {
+      "text": "Rolling back a prompt without a deploy",
+      "step": "rollback"
+    },
+    {
+      "text": "What sampling costs you",
+      "step": "sampling"
+    }
+  ],
+  "steps": [
+    {
+      "id": "incident",
+      "short": "Incident",
+      "chapter": "problem",
+      "title": "p95 went up after a prompt change. Which step, which change?",
+      "body": [
+        "A support app classifies each customer message into one of 77 banking intents, then drafts a short reply. Both steps call a small model through LiteLLM. After Tuesday's release, latency p95 is **2.2 s** and cost is $0.14 per 1,000 requests.",
+        "The gateway does log every call to Langfuse: model, tokens, cost. But each call arrives as its own trace. Nothing groups the two calls of one request, nothing says which call was the classifier, and nothing records which prompt produced it. Requests traced: **0%**."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Per-call logs answer \"what did the model do?\". Debugging needs \"what did my request do?\"."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Classifier prompt v2 released (in code)"
+        },
+        {
+          "op": "add",
+          "text": "Gateway callback logs each call separately"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "latency_p50_ms": 1853.35,
+        "latency_p95_ms": 2163.42,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.141182,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v2_gateway_only",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "p95 2.2 s",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "400 loose calls",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "codeprompt",
+            "kind": "document",
+            "label": "Prompt in code",
+            "sublabel": "classifier v2",
+            "col": 1,
+            "row": 2,
+            "status": "warning",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "codeprompt-app",
+            "source": "codeprompt",
+            "target": "app",
+            "label": "hard-coded",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "msg",
+            "path": [
+              "query",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "test-21",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "classify",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "classify",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "intent",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"reasoning\": \"The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery dela…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "draft",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "draft",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply-out",
+            "path": [
+              "app",
+              "query"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "log",
+            "path": [
+              "gateway",
+              "langfuse"
+            ],
+            "kind": "event",
+            "label": "1 trace per call",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "request-traces",
+      "short": "Traces & spans",
+      "chapter": "technique",
+      "title": "One trace per request, one span per step",
+      "body": [
+        "Wrap the request handler and each pipeline step with the Langfuse SDK's `@observe`. The result is a root span `triage` with children `classify`, `validate` and `draft`. The SDK is OpenTelemetry-based, so the gateway receives a `traceparent` header and its generations nest under the step that made them, with model, tokens and cost attached.",
+        "Requests traced: **0%**. The trace view now splits the time: classify span p50 **—**, draft span p50 —. The slow step is the classifier.",
+        "End-to-end p50 is 1.9 s, vs 1.9 s without app spans. Spans are exported in the background, off the request path."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Give the trace a stable id you can log next to your own request id. Every log line, support ticket and eval result can then point to one trace."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "@observe on handler and each step"
+        },
+        {
+          "op": "add",
+          "text": "traceparent sent to the gateway"
+        },
+        {
+          "op": "add",
+          "text": "Score intent_correct on each trace"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "from langfuse import observe, get_client\n\n@observe(name=\"classify\")\nasync def classify(message: str) -> str: ...\n\n@observe(name=\"draft\")\nasync def draft(message: str, intent: str) -> str: ...\n\n@observe(name=\"triage\")\nasync def triage(message: str, gold: str | None = None) -> str:\n    intent = await classify(message)\n    reply = await draft(message, intent)\n    if gold is not None:\n        get_client().score_current_trace(name=\"intent_correct\",\n                                         value=float(intent == gold))\n    return reply\n",
+        "caption": null
+      },
+      "in_production": [
+        "On LLM services I have run, the trace boundary is the request handler or the workflow step, not the model call. Retrieval, tool calls, validation and retries each get a span, because that is where incidents hide. The model calls are usually the best-instrumented part already.",
+        "Propagating trace context through the gateway is worth the setup. Without it there are two disconnected views of the same request, and nobody can join them during an incident."
+      ],
+      "metrics": {
+        "latency_p50_ms": 1853.35,
+        "latency_p95_ms": 2163.42,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.141182,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v2_traced",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "0% traced",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "codeprompt",
+            "kind": "document",
+            "label": "Prompt in code",
+            "sublabel": "classifier v2",
+            "col": 1,
+            "row": 2,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "classify —",
+                "tone": "warning"
+              },
+              {
+                "text": "draft —",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (OTel)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "codeprompt-app",
+            "source": "codeprompt",
+            "target": "app",
+            "label": "hard-coded",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "msg",
+            "path": [
+              "query",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "test-21",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "classify",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "classify",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "intent",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"reasoning\": \"The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery dela…",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "draft",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "draft",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply-out",
+            "path": [
+              "app",
+              "query"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "spans",
+            "path": [
+              "app",
+              "langfuse"
+            ],
+            "kind": "event",
+            "label": "trace triage",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "gen",
+            "path": [
+              "gateway",
+              "langfuse"
+            ],
+            "kind": "event",
+            "label": "nested generations",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "view",
+            "path": [
+              "langfuse",
+              "trace"
+            ],
+            "kind": "event",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "cost-per-trace",
+      "short": "Cost per trace",
+      "chapter": "technique",
+      "title": "Cost per trace, split by step",
+      "body": [
+        "Each nested generation carries the gateway's cost, so Langfuse sums it per trace. Langfuse's cost per trace matched the lab's own price table within — on average. That only holds because the gateway is configured with the provider's real prices; without them, the trace shows a cost of zero.",
+        "Split by span, the classifier accounts for 70% of each request's cost. Its completions average ~90 tokens for a label that needs about a dozen."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Langfuse reports whatever cost the gateway sends. Check it against your provider's price list once, and again whenever prices change."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Cost per trace and per span in the trace view"
+        }
+      ],
+      "code": {
+        "language": "yaml",
+        "source": "model_list:\n  - model_name: chat-small\n    litellm_params:\n      model: openai/deepseek-v4.1-flash\n    model_info:\n      input_cost_per_token: 1.5e-7   # from provider price list\n      output_cost_per_token: 6.0e-7\n",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "latency_p50_ms": 1853.35,
+        "latency_p95_ms": 2163.42,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.141182,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v2_traced",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "0% traced",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "codeprompt",
+            "kind": "document",
+            "label": "Prompt in code",
+            "sublabel": "classifier v2",
+            "col": 1,
+            "row": 2,
+            "status": "muted",
+            "badges": []
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "cost/trace —",
+                "tone": "info"
+              },
+              {
+                "text": "classify —",
+                "tone": "warning"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (OTel)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "codeprompt-app",
+            "source": "codeprompt",
+            "target": "app",
+            "label": "hard-coded",
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "view",
+            "path": [
+              "langfuse",
+              "trace"
+            ],
+            "kind": "event",
+            "label": "cost per trace",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "prompt-versions",
+      "short": "Prompt versions",
+      "chapter": "technique",
+      "title": "Every LLM call tied to the prompt version that produced it",
+      "body": [
+        "Move both prompts into Langfuse prompt management. The classifier has two versions: version 1 asks for `{\"intent\": ...}`, version 2 asks for a short `reasoning` field before the intent. The app fetches the prompt at runtime (the SDK caches it), and each generation is linked to the version it used.",
+        "Prompt-linked calls: **0%**. Filtering traces by `banking77-intent-classifier` version 2 shows the pattern: classify span p50 —, and a reasoning paragraph on every call: *The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery…*."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "A prompt is code that ships without a build. Versioning it in the same place you trace it turns \"what changed?\" into a filter."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Prompts managed in Langfuse (classifier v1, v2)"
+        },
+        {
+          "op": "add",
+          "text": "Generations linked to prompt version"
+        },
+        {
+          "op": "remove",
+          "text": "Prompt hard-coded in the app"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "lf = get_client()\nprompt = lf.get_prompt(\"banking77-intent-classifier\", label=\"production\")\nmessages = [{\"role\": \"system\", \"content\": prompt.compile(intents=INTENTS)},\n            {\"role\": \"user\", \"content\": message}]\n# the generation for this call is linked to prompt.name / prompt.version\n",
+        "caption": "In production the app fetches the `production` label. The lab pins version numbers so variants can run side by side."
+      },
+      "in_production": [
+        "In systems I have worked on, prompts live in a registry with versions and labels, and every model call records the prompt version next to the model id. When quality or cost moves, the first query is always \"which version was live?\". Without that link, answering it means reading deploy logs."
+      ],
+      "metrics": {
+        "latency_p50_ms": 1851.9,
+        "latency_p95_ms": 2174.555,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.141182,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v2_managed",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Classifier prompt",
+            "sublabel": "version 2",
+            "col": 1,
+            "row": 0,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "production",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "classify —",
+                "tone": "warning"
+              },
+              {
+                "text": "prompt v2",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (OTel)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-app",
+            "source": "prompt",
+            "target": "app",
+            "label": "get_prompt",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-langfuse",
+            "source": "prompt",
+            "target": "langfuse",
+            "label": "managed in",
+            "style": "solid",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "fetch",
+            "path": [
+              "prompt",
+              "app"
+            ],
+            "kind": "response",
+            "label": "get_prompt (cached)",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "msg",
+            "path": [
+              "query",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "test-21",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "classify",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "classify",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "intent",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"reasoning\": \"The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery dela…",
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "draft",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "draft",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "reply-out",
+            "path": [
+              "app",
+              "query"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "rollback",
+      "short": "Rollback",
+      "chapter": "technique",
+      "title": "Roll back by moving a label, not by deploying",
+      "body": [
+        "Point the `production` label back at version 1. The app picks it up on the next cache refresh, with no build and no deploy.",
+        "Classify span p50 goes from — to **—**, latency p95 from 2.2 s to 1.6 s, cost per 1,000 requests from $0.14 to $0.11. Intent accuracy is 3% with version 1 vs 3% with version 2.",
+        "Here the traces did the diagnosis: one slow span, one prompt version, one field the classifier did not need. They do not decide whether the reasoning field was worth it. That takes an eval (see the evals lesson)."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Keep the previous version labelled (e.g. `stable`), so the rollback is one call that anyone on call can make."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "production label: version 2 → version 1"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "lf.update_prompt(name=\"banking77-intent-classifier\", version=1, new_labels=[\"production\"])",
+        "caption": null
+      },
+      "in_production": [],
+      "metrics": {
+        "latency_p50_ms": 1376.15,
+        "latency_p95_ms": 1625.51,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.113547,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v1_managed",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Classifier prompt",
+            "sublabel": "version 1",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "production",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "classify —",
+                "tone": "good"
+              },
+              {
+                "text": "prompt v1",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (OTel)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-app",
+            "source": "prompt",
+            "target": "app",
+            "label": "get_prompt",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-langfuse",
+            "source": "prompt",
+            "target": "langfuse",
+            "label": "managed in",
+            "style": "solid",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "fetch",
+            "path": [
+              "prompt",
+              "app"
+            ],
+            "kind": "response",
+            "label": "get_prompt (cached)",
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "msg",
+            "path": [
+              "query",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": "test-21",
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "classify",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "classify",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "intent",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "{\"intent\": \"card_arrival\"}",
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "draft",
+            "path": [
+              "app",
+              "gateway",
+              "llm"
+            ],
+            "kind": "request",
+            "label": "draft",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "llm",
+              "gateway",
+              "app"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "reply-out",
+            "path": [
+              "app",
+              "query"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": "Thanks for reaching out. I've noted your request about the card delivery. Please check the Cards section in the app, or…",
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "sampling",
+      "short": "Sampling",
+      "chapter": "tradeoff",
+      "title": "Sampling: fewer traces, fewer answers",
+      "body": [
+        "At high volume, tracing every request costs storage and ingestion. With a sample rate of 0.25, the SDK keeps about a quarter of traces, deciding once per trace from its id: requests traced 0%, prompt-linked calls 0%.",
+        "Span medians from the sampled traces stay close to the full picture: classify p50 — vs — with every request traced. Rare events do not survive sampling: a failure seen in 1 request out of 200 is gone three times out of four.",
+        "The gateway followed the app's sampling decision: unsampled requests left no trace at all."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "Sample successes, not failures. Keep every trace that errors or scores badly, and sample the rest."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Trace sample rate 0.25"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "Langfuse(sample_rate=0.25)  # or LANGFUSE_SAMPLE_RATE=0.25\n",
+        "caption": null
+      },
+      "in_production": [
+        "On high-volume pipelines I have sampled by outcome rather than uniformly: every error, every low score and every slow request is kept, plus a small random share of the rest. Uniform sampling is fine for dashboards, but it drops the cases an incident review needs."
+      ],
+      "metrics": {
+        "latency_p50_ms": 1376.15,
+        "latency_p95_ms": 1625.51,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": 0.113547,
+        "intent_accuracy": 0.025,
+        "traced_share": 0.0,
+        "prompt_linked_share": 0.0
+      },
+      "measurement": {
+        "variant": "v1_sampled_25",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "0% traced",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Classifier prompt",
+            "sublabel": "version 1",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "production",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": [
+              {
+                "text": "classify —",
+                "tone": "good"
+              },
+              {
+                "text": "prompt v1",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (25%)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-app",
+            "source": "prompt",
+            "target": "app",
+            "label": "get_prompt",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-langfuse",
+            "source": "prompt",
+            "target": "langfuse",
+            "label": "managed in",
+            "style": "solid",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "spans",
+            "path": [
+              "app",
+              "langfuse"
+            ],
+            "kind": "event",
+            "label": "sampled 1 in 4",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "Recap: from loose calls to an answer",
+      "body": [
+        "Gateway logs showed 0% of requests as traces. Request traces with spans showed the classifier as the slow step (— vs —). Cost per trace matched the provider's prices because the gateway was configured with them. Prompt versions tied every call to the change that caused it, and moving a label back took p95 from 2.2 s to 1.6 s.",
+        "Methodology: 200 Banking77 test messages (CC-BY-4.0), stratified by intent, one pass per variant through LiteLLM to a self-hosted Langfuse v4. Span latencies, trace completeness and prompt links are read back from Langfuse's API after ingestion. End-to-end latency, cost and accuracy are the lab's own measurements. The lab pins prompt versions instead of moving labels, so variants can run interleaved."
+      ],
+      "callout": null,
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "latency_p50_ms": null,
+        "latency_p95_ms": null,
+        "classify_p50_ms": null,
+        "draft_p50_ms": null,
+        "cost_per_1k_usd": null,
+        "intent_accuracy": null,
+        "traced_share": null,
+        "prompt_linked_share": null
+      },
+      "measurement": {
+        "variant": "v1_managed",
+        "sample_size": 200
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "query",
+            "kind": "client",
+            "label": "Customer message",
+            "sublabel": "Banking77",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "app",
+            "kind": "service",
+            "label": "Triage app",
+            "sublabel": "classify → draft",
+            "col": 1,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "gateway",
+            "kind": "gateway",
+            "label": "LiteLLM",
+            "sublabel": null,
+            "col": 3,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "via OpenCode",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "langfuse",
+            "kind": "observability",
+            "label": "Langfuse",
+            "sublabel": "self-hosted v4",
+            "col": 3,
+            "row": 0,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "prompt",
+            "kind": "document",
+            "label": "Classifier prompt",
+            "sublabel": "version 1",
+            "col": 1,
+            "row": 0,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "production",
+                "tone": "neutral"
+              }
+            ]
+          },
+          {
+            "id": "trace",
+            "kind": "document",
+            "label": "Trace view",
+            "sublabel": null,
+            "col": 5,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "query-app",
+            "source": "query",
+            "target": "app",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "app-gateway",
+            "source": "app",
+            "target": "gateway",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-llm",
+            "source": "gateway",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gateway-langfuse",
+            "source": "gateway",
+            "target": "langfuse",
+            "label": "callback",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "app-langfuse",
+            "source": "app",
+            "target": "langfuse",
+            "label": "spans (OTel)",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "langfuse-trace",
+            "source": "langfuse",
+            "target": "trace",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-app",
+            "source": "prompt",
+            "target": "app",
+            "label": "get_prompt",
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "prompt-langfuse",
+            "source": "prompt",
+            "target": "langfuse",
+            "label": "managed in",
+            "style": "solid",
+            "arrow": "none"
+          }
+        ],
+        "flows": [
+          {
+            "id": "msg",
+            "path": [
+              "query",
+              "app"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 0,
+            "duration_ms": null
+          }
+        ],
+        "groups": []
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": true,
+    "run_date": "2026-11-30",
+    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "models": [
+      {
+        "role": "classifier",
+        "name": "deepseek-v4.1-flash"
+      },
+      {
+        "role": "drafter",
+        "name": "deepseek-v4.1-flash"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "BANKING77 (Casanueva et al., 2020)",
+        "url": "https://huggingface.co/datasets/PolyAI/banking77",
+        "license": "CC-BY-4.0",
+        "subset": "test split, stratified by intent",
+        "sample_size": 200,
+        "revision": "1846984189f2bc0ac51c6fc3a600fa9e1714e0c6"
+      }
+    ],
+    "notes": "One pass per sample, n = 200 per step (stratified), seed 20261130. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Lab pins prompt versions so variants can run interleaved; prose shows the label workflow. Prompt link via gateway metadata (existing_prompt_name / existing_prompt_version). Costs at OpenCode Go list prices. Sampling used the SDK TraceIdRatio rule applied by the lab (EXT-15). Span tree built with ctx.stage; root is <lesson>/<variant>, not triage."
+  }
+}

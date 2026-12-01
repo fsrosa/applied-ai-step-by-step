@@ -1,0 +1,2533 @@
+{
+  "schema_version": 1,
+  "id": "langgraph-agent-hitl",
+  "title": "LangGraph agent with human-in-the-loop",
+  "summary": "A retail support agent with 15 tools: explicit state, checkpoints that survive a crash, human approval before risky writes, and step budgets that stop runaway loops.",
+  "level": "advanced",
+  "minutes": 14,
+  "layout": {
+    "cols": 6,
+    "rows": 4
+  },
+  "metrics": [
+    {
+      "id": "success_rate",
+      "label": "Tasks solved",
+      "description": "Share of tasks whose final store state equals τ-bench's expected state and whose reply contains every required output (τ-bench reward, single-shot runs).",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "up"
+    },
+    {
+      "id": "wrong_write_rate",
+      "label": "Wrong writes",
+      "description": "Share of tasks where at least one executed write matches no expected write (tool name and normalized arguments).",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "interventions_per_task",
+      "label": "Reviewer rejections",
+      "description": "Mean writes rejected by the scripted reviewer per task. Empty where no approval gate exists.",
+      "format": "decimal",
+      "precision": 2,
+      "unit": "per task",
+      "better": "down"
+    },
+    {
+      "id": "tool_calls_per_task",
+      "label": "Tool calls / task",
+      "description": "Mean tool calls the model requested per task, including rejected, failed and post-crash repeated calls.",
+      "format": "decimal",
+      "precision": 1,
+      "unit": "calls",
+      "better": "down"
+    },
+    {
+      "id": "tokens_per_request",
+      "label": "Tokens / task",
+      "description": "Mean prompt + completion tokens over all LLM calls of a task, crashed attempts included.",
+      "format": "integer",
+      "precision": 0,
+      "unit": "tokens",
+      "better": "down"
+    },
+    {
+      "id": "latency_p50_ms",
+      "label": "Latency p50",
+      "description": "Median wall time per task including crash recovery. The scripted reviewer answers instantly; human wait time is excluded.",
+      "format": "duration_ms",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "cost_per_1k_usd",
+      "label": "Cost / 1k tasks",
+      "description": "Mean model cost of 1,000 tasks at OpenCode Go list prices, cached-prompt discount included.",
+      "format": "usd",
+      "precision": 2,
+      "unit": null,
+      "better": "down"
+    },
+    {
+      "id": "limit_stop_rate",
+      "label": "Budget stops",
+      "description": "Share of tasks ended by the step budget or error cap (by the recursion limit of 50 where no budget exists).",
+      "format": "percent",
+      "precision": 0,
+      "unit": null,
+      "better": "down"
+    }
+  ],
+  "goals": [
+    {
+      "text": "Why unreviewed write tools are the real risk",
+      "step": "no-brakes"
+    },
+    {
+      "text": "What a crash costs when nothing was saved",
+      "step": "crash-mid-task"
+    },
+    {
+      "text": "Checkpoints plus idempotency keys make resume safe",
+      "step": "checkpoint-resume"
+    },
+    {
+      "text": "Human approval with interrupt() and Command(resume=...)",
+      "step": "approve-writes"
+    },
+    {
+      "text": "Step budgets that end in a handoff, not an exception",
+      "step": "step-budget"
+    }
+  ],
+  "steps": [
+    {
+      "id": "no-brakes",
+      "short": "No brakes",
+      "chapter": "problem",
+      "title": "One agent, 15 tools, and nothing between a guess and a refund",
+      "body": [
+        "Each task comes from τ-bench retail: a customer brief such as *\"exchange the mechanical keyboard for one with clicky switches\"*, a mock store with users, orders and products, and 15 tools. Seven of them change data: cancel, modify, return, exchange.",
+        "The first version is the textbook loop. The model picks a tool, the tool runs, the result goes back, and it repeats until the model answers. It solves **0%** of tasks. In **0%** it executed a write the customer never asked for."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "A wrong read costs tokens. A wrong write costs money and trust, and a retry cannot take it back."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Agent loop: LLM ↔ 15 tools, recursion limit 50"
+        },
+        {
+          "op": "add",
+          "text": "Mock retail store, fresh copy per task"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "graph = StateGraph(AgentState)\ngraph.add_node(\"agent\", call_model)          # LLM with 15 tools bound\ngraph.add_node(\"tools\", ToolNode(TOOLS))\ngraph.add_edge(START, \"agent\")\ngraph.add_conditional_edges(\"agent\", tools_condition)  # tool call -> tools, else END\ngraph.add_edge(\"tools\", \"agent\")\napp = graph.compile()\n\nresult = await app.ainvoke(\n    {\"messages\": [(\"user\", task.brief)]},\n    {\"recursion_limit\": 50},\n)\n",
+        "caption": "The textbook tool loop"
+      },
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": null,
+        "tool_calls_per_task": 1.0,
+        "tokens_per_request": 8447.916667,
+        "latency_p50_ms": 1060.8,
+        "cost_per_1k_usd": 1.276637,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "graph_baseline",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "0% wrong",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-write_tools",
+            "source": "agent",
+            "target": "write_tools",
+            "label": "write, unreviewed",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "ask",
+            "path": [
+              "agent",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "tool_call",
+            "path": [
+              "llm",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "tool call",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "read",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "get_order_details",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "read_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "store_back",
+            "path": [
+              "store",
+              "read_tools"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "read_back",
+            "path": [
+              "read_tools",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "ask2",
+            "path": [
+              "agent",
+              "llm"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "write_call",
+            "path": [
+              "llm",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "write call",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "write",
+            "path": [
+              "agent",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "exchange items",
+            "payload": "exchange items → wrong variant",
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "write_store",
+            "path": [
+              "write_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "customer"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "crash-mid-task",
+      "short": "Crash mid-task",
+      "chapter": "problem",
+      "title": "The process dies right after a write. Now what?",
+      "body": [
+        "Agent runs last tens of seconds and many calls. Deploys, OOM kills and node restarts happen inside that window. We inject a crash right after the first write commits, before the graph has saved anything.",
+        "With no saved state the only option is to start over. The rerun reads everything again and pays for every call again: **8,448 tokens** tokens per task against **8,448 tokens**. It also meets a store that has already changed. The order it wants to cancel is no longer pending. Success 0% versus 0%, inside the noise at n = 12."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "Restarting from zero is not neutral. The world moved on, and the second attempt starts from a stale picture of it."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Crash injected after the first committed write"
+        },
+        {
+          "op": "update",
+          "text": "Recovery = rerun the task from scratch"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class CrashAfterFirstWrite:\n    \"\"\"Simulates a process kill after a write commits, before the checkpoint.\"\"\"\n\n    def __init__(self) -> None:\n        self.armed = True\n\n    def after_tool(self, name: str) -> None:\n        if self.armed and name in WRITE_TOOLS:\n            self.armed = False\n            raise SimulatedCrash(name)\n\ntry:\n    out = await app.ainvoke(task_input, cfg)\nexcept SimulatedCrash:\n    out = await app.ainvoke(task_input, new_thread(cfg))  # start over\n",
+        "caption": "Deterministic crash injection"
+      },
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": null,
+        "tool_calls_per_task": 1.0,
+        "tokens_per_request": 8447.916667,
+        "latency_p50_ms": 1060.8,
+        "cost_per_1k_usd": 1.276637,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "crash_restart",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "error",
+            "badges": [
+              {
+                "text": "crashed after write",
+                "tone": "bad"
+              }
+            ]
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "warning",
+            "badges": [
+              {
+                "text": "already applied",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "warning",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-write_tools",
+            "source": "agent",
+            "target": "write_tools",
+            "label": "write",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "cancel",
+            "path": [
+              "agent",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "cancel_pending_order",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "cancel_store",
+            "path": [
+              "write_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "killed",
+            "path": [
+              "write_tools",
+              "agent"
+            ],
+            "kind": "error",
+            "label": "process killed",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "rerun",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "rerun from scratch",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "reread",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "re-read everything",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "reread_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "stale",
+            "path": [
+              "agent",
+              "write_tools"
+            ],
+            "kind": "error",
+            "label": "order no longer pending",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "customer"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "checkpoint-resume",
+      "short": "Checkpoints",
+      "chapter": "technique",
+      "title": "Checkpoint every step, resume the thread instead of the task",
+      "body": [
+        "LangGraph saves graph state after every step to a checkpointer, keyed by `thread_id`. Ours is Postgres. After the crash the runner calls the same thread again with no new input, and the graph continues from the last saved step.",
+        "Resume has its own trap. The crash hit after the write but before the checkpoint, so the write step runs again. Write tools take an idempotency key derived from the tool call id, so the replay returns the stored result and changes nothing (0 replayed writes absorbed). Tokens fall back to **7,161 tokens** per task."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Checkpoints give you resume. Idempotency keys make resume safe. You need both."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Postgres checkpointer (AsyncPostgresSaver)"
+        },
+        {
+          "op": "add",
+          "text": "Idempotency key on every write tool"
+        },
+        {
+          "op": "update",
+          "text": "Recovery = resume the same thread_id"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "async with AsyncPostgresSaver.from_conn_string(PG_URL) as saver:\n    await saver.setup()\n    app = graph.compile(checkpointer=saver)\n    cfg = {\"configurable\": {\"thread_id\": f\"{run_id}:{task.id}\"}}\n    try:\n        out = await app.ainvoke({\"messages\": [(\"user\", task.brief)]}, cfg)\n    except SimulatedCrash:\n        out = await app.ainvoke(None, cfg)  # continue from the last checkpoint\n\n\ndef cancel_pending_order(store, order_id: str, reason: str, *, idempotency_key: str) -> str:\n    if (done := store.idempotency.get(idempotency_key)) is not None:\n        return done  # replayed call: same answer, no second effect\n    result = _cancel(store, order_id, reason)\n    store.idempotency[idempotency_key] = result\n    return result\n",
+        "caption": "Resume from the last checkpoint; replayed writes are no-ops"
+      },
+      "in_production": [
+        "Checkpoints cover resume inside one agent run. When the work spans hours, waits on people or has to survive deploys with per-step retries and timeouts, I put a durable workflow engine such as Temporal around the agent. The workflow owns retries and timers, each agent run is an activity, and the graph checkpoint is only the inner state.",
+        "Every write tool gets an idempotency key and an audit record before a model is allowed to call it. That rule prevents a whole class of incidents that no prompt change can."
+      ],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": null,
+        "tool_calls_per_task": 0.666667,
+        "tokens_per_request": 7160.5,
+        "latency_p50_ms": 933.8,
+        "cost_per_1k_usd": 1.081875,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "crash_resume",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "resumed",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "replay = no-op",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "ckpt",
+            "kind": "checkpointer",
+            "label": "Checkpoints",
+            "sublabel": "Postgres · per step",
+            "col": 2,
+            "row": 3,
+            "status": "active",
+            "badges": [
+              {
+                "text": "saved after every step",
+                "tone": "info"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-write_tools",
+            "source": "agent",
+            "target": "write_tools",
+            "label": "write",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "agent-ckpt",
+            "source": "agent",
+            "target": "ckpt",
+            "label": "save / load",
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "save1",
+            "path": [
+              "agent",
+              "ckpt"
+            ],
+            "kind": "event",
+            "label": "checkpoint",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "cancel",
+            "path": [
+              "agent",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "cancel_pending_order",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "cancel_store",
+            "path": [
+              "write_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "killed",
+            "path": [
+              "write_tools",
+              "agent"
+            ],
+            "kind": "error",
+            "label": "process killed",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "resume",
+            "path": [
+              "ckpt",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "resume thread",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "replay",
+            "path": [
+              "agent",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "same key, no effect",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "save2",
+            "path": [
+              "agent",
+              "ckpt"
+            ],
+            "kind": "event",
+            "label": "checkpoint",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "customer"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "approve-writes",
+      "short": "Human approval",
+      "chapter": "technique",
+      "title": "Pause before every write and let a human say yes or no",
+      "body": [
+        "Writes now route through an approval node that calls `interrupt()`. The graph stops, the checkpoint holds the pending tool call, and the run continues only when it receives `Command(resume=decision)`. Reads still run freely.",
+        "The reviewer is scripted so runs are reproducible. It plays the customer, who knows what they asked for, and approves a write only if it matches one of the task's expected actions. That makes it an upper bound on a real reviewer, and it makes wrong writes **0%** by construction.",
+        "What the step measures is how often the agent needed correcting: **0.00 per task** rejections per task. The agent receives each rejection as a tool result and tries again. Success 0% versus 0%, inside the noise at n = 12."
+      ],
+      "callout": {
+        "kind": "warning",
+        "text": "The gate makes bad writes impossible. It does not make good outcomes likely, and every rejection costs human time."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "Approval node with interrupt() before write tools"
+        },
+        {
+          "op": "add",
+          "text": "Scripted reviewer: approves expected actions only"
+        },
+        {
+          "op": "update",
+          "text": "Write edge is now conditional"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "def route(state: AgentState) -> str:\n    calls = state[\"messages\"][-1].tool_calls\n    if not calls:\n        return END\n    return \"approval\" if calls[0][\"name\"] in WRITE_TOOLS else \"read_tools\"\n\n\ndef approval(state: AgentState) -> Command:\n    call = state[\"messages\"][-1].tool_calls[0]\n    decision = interrupt({\"tool\": call[\"name\"], \"args\": call[\"args\"]})\n    if decision[\"approved\"]:\n        return Command(goto=\"write_tools\")\n    rejected = ToolMessage(f\"Rejected by reviewer: {decision['reason']}\",\n                           tool_call_id=call[\"id\"])\n    return Command(goto=\"agent\", update={\"messages\": [rejected]})\n\n\nout = await app.ainvoke(task_input, cfg)\nwhile \"__interrupt__\" in out:\n    pending = out[\"__interrupt__\"][0].value\n    out = await app.ainvoke(Command(resume=reviewer.decide(pending, task)), cfg)\n",
+        "caption": "Interrupt before writes, resume with the decision"
+      },
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": 0.0,
+        "tool_calls_per_task": 0.583333,
+        "tokens_per_request": 7003.833333,
+        "latency_p50_ms": 952.25,
+        "cost_per_1k_usd": 1.057962,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "hitl_approval",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "validator",
+            "label": "Approval gate",
+            "sublabel": "interrupt()",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "pauses every write",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": [
+              {
+                "text": "0% wrong",
+                "tone": "good"
+              }
+            ]
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "ckpt",
+            "kind": "checkpointer",
+            "label": "Checkpoints",
+            "sublabel": "Postgres · per step",
+            "col": 2,
+            "row": 3,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "holds pending call",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "reviewer",
+            "kind": "human",
+            "label": "Reviewer",
+            "sublabel": "scripted customer",
+            "col": 3,
+            "row": 3,
+            "status": "active",
+            "badges": [
+              {
+                "text": "0.00 per task rejected",
+                "tone": "warning"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read call",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-gate",
+            "source": "agent",
+            "target": "gate",
+            "label": "write call",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-write_tools",
+            "source": "gate",
+            "target": "write_tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-reviewer",
+            "source": "gate",
+            "target": "reviewer",
+            "label": "interrupt / resume",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "agent-ckpt",
+            "source": "agent",
+            "target": "ckpt",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "read",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "get_order_details",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "read_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "propose",
+            "path": [
+              "agent",
+              "gate"
+            ],
+            "kind": "request",
+            "label": "exchange_delivered_order_items",
+            "payload": "exchange_delivered_order_items (mismatched item)",
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "interrupt1",
+            "path": [
+              "gate",
+              "reviewer"
+            ],
+            "kind": "event",
+            "label": "interrupt()",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "reject",
+            "path": [
+              "reviewer",
+              "gate"
+            ],
+            "kind": "response",
+            "label": "rejected: not what I asked",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "rej_back",
+            "path": [
+              "gate",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "rejection as tool result",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "retry",
+            "path": [
+              "agent",
+              "gate"
+            ],
+            "kind": "request",
+            "label": "corrected exchange",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "interrupt2",
+            "path": [
+              "gate",
+              "reviewer"
+            ],
+            "kind": "event",
+            "label": "interrupt()",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          },
+          {
+            "id": "approve",
+            "path": [
+              "reviewer",
+              "gate"
+            ],
+            "kind": "response",
+            "label": "approved",
+            "payload": null,
+            "order": 8,
+            "duration_ms": null
+          },
+          {
+            "id": "write",
+            "path": [
+              "gate",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "write",
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "write_store",
+            "path": [
+              "write_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 9,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "customer"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 10,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "gate",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "step-budget",
+      "short": "Step budget",
+      "chapter": "technique",
+      "title": "A step budget and an error cap turn runaway loops into handoffs",
+      "body": [
+        "Some tasks never converge. The agent re-reads the same order, retries a tool with the same bad arguments, or second-guesses itself. In the previous step the slowest 5% of tasks needed 1 or more tool calls, and a recursion limit only ends that with an exception.",
+        "State now carries a turn counter and a consecutive-error counter. At 12 model turns or 3 tool errors in a row, a conditional edge sends the run to a `give_up` node, which transfers the case to a human queue with a summary. 0% of tasks end there, and success 0% versus 0%, inside the noise at n = 12."
+      ],
+      "callout": {
+        "kind": "tip",
+        "text": "Fail into a handoff, not into an exception. A summary for a person is worth more than a stack trace."
+      },
+      "changes": [
+        {
+          "op": "add",
+          "text": "turns + consecutive tool_errors in graph state"
+        },
+        {
+          "op": "add",
+          "text": "give_up node → transfer_to_human_agents(summary)"
+        },
+        {
+          "op": "update",
+          "text": "Tool errors go back to the model as tool results"
+        }
+      ],
+      "code": {
+        "language": "python",
+        "source": "class AgentState(MessagesState):\n    turns: int\n    tool_errors: int  # consecutive; reset after a successful tool call\n\nMAX_TURNS, MAX_TOOL_ERRORS = 12, 3\n\n\ndef route(state: AgentState) -> str:\n    if state[\"turns\"] >= MAX_TURNS or state[\"tool_errors\"] >= MAX_TOOL_ERRORS:\n        return \"give_up\"\n    calls = state[\"messages\"][-1].tool_calls\n    if not calls:\n        return END\n    return \"approval\" if calls[0][\"name\"] in WRITE_TOOLS else \"read_tools\"\n\n\ndef give_up(state: AgentState) -> dict:\n    summary = summarize_progress(state[\"messages\"])  # deterministic, no LLM call\n    note = transfer_to_human_agents(summary=summary)\n    return {\"messages\": [AIMessage(note)]}\n",
+        "caption": "Budgets live in state, not in the recursion limit"
+      },
+      "in_production": [
+        "I keep budgets in graph state, where they are visible in traces and adjustable per tool or per tenant, rather than relying on the framework's recursion limit. Every budget stop is logged with its trajectory, and those trajectories become the next eval cases."
+      ],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": 0.0,
+        "tool_calls_per_task": 0.666667,
+        "tokens_per_request": 7310.166667,
+        "latency_p50_ms": 938.45,
+        "cost_per_1k_usd": 1.104325,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "hitl_budget",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "≤ 12 turns",
+                "tone": "info"
+              },
+              {
+                "text": "3 errors → handoff",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "validator",
+            "label": "Approval gate",
+            "sublabel": "interrupt()",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "ckpt",
+            "kind": "checkpointer",
+            "label": "Checkpoints",
+            "sublabel": "Postgres · per step",
+            "col": 2,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "reviewer",
+            "kind": "human",
+            "label": "Reviewer",
+            "sublabel": "scripted customer",
+            "col": 3,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "escalation",
+            "kind": "queue",
+            "label": "Human queue",
+            "sublabel": "transfer_to_human_agents",
+            "col": 0,
+            "row": 3,
+            "status": "idle",
+            "badges": [
+              {
+                "text": "0% handed off",
+                "tone": "neutral"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read call",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-gate",
+            "source": "agent",
+            "target": "gate",
+            "label": "write call",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-write_tools",
+            "source": "gate",
+            "target": "write_tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-reviewer",
+            "source": "gate",
+            "target": "reviewer",
+            "label": "interrupt / resume",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "agent-ckpt",
+            "source": "agent",
+            "target": "ckpt",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-escalation",
+            "source": "agent",
+            "target": "escalation",
+            "label": "give_up",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "read",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "get_order_details",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "read_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "err",
+            "path": [
+              "store",
+              "read_tools"
+            ],
+            "kind": "response",
+            "label": "Error: order not found",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "err_back",
+            "path": [
+              "read_tools",
+              "agent"
+            ],
+            "kind": "response",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "retry",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "same call again",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "err2",
+            "path": [
+              "read_tools",
+              "agent"
+            ],
+            "kind": "response",
+            "label": "Error: order not found",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "handoff",
+            "path": [
+              "agent",
+              "escalation"
+            ],
+            "kind": "event",
+            "label": "handoff + summary",
+            "payload": "user=unknown; orders=none; pending=none",
+            "order": 5,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "gate",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tight-budget",
+      "short": "Tighter budget",
+      "chapter": "tradeoff",
+      "title": "Halve the budget: cheaper, and more tasks handed to people",
+      "body": [
+        "The budget is a dial, not a constant. At 6 turns, cost drops to **$1.12** per 1,000 tasks (from $1.10), and 0% of tasks go to the human queue.",
+        "Success 0% versus 0%, inside the noise at n = 12. Many τ-bench tasks need six or more tool calls just to authenticate the customer, read the order and look up two products. Set the budget from the step counts of tasks that succeed, not from a cost target."
+      ],
+      "callout": {
+        "kind": "insight",
+        "text": "A budget shorter than a correct trajectory does not save money. It moves the work to a person."
+      },
+      "changes": [
+        {
+          "op": "update",
+          "text": "MAX_TURNS 12 → 6"
+        }
+      ],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": 0.0,
+        "tool_calls_per_task": 0.666667,
+        "tokens_per_request": 7390.416667,
+        "latency_p50_ms": 1036.75,
+        "cost_per_1k_usd": 1.116363,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "hitl_budget_tight",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "≤ 6 turns",
+                "tone": "warning"
+              },
+              {
+                "text": "3 errors → handoff",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "validator",
+            "label": "Approval gate",
+            "sublabel": "interrupt()",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "ckpt",
+            "kind": "checkpointer",
+            "label": "Checkpoints",
+            "sublabel": "Postgres · per step",
+            "col": 2,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "reviewer",
+            "kind": "human",
+            "label": "Reviewer",
+            "sublabel": "scripted customer",
+            "col": 3,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "escalation",
+            "kind": "queue",
+            "label": "Human queue",
+            "sublabel": "transfer_to_human_agents",
+            "col": 0,
+            "row": 3,
+            "status": "active",
+            "badges": [
+              {
+                "text": "0% handed off",
+                "tone": "warning"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read call",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-gate",
+            "source": "agent",
+            "target": "gate",
+            "label": "write call",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-write_tools",
+            "source": "gate",
+            "target": "write_tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-reviewer",
+            "source": "gate",
+            "target": "reviewer",
+            "label": "interrupt / resume",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "agent-ckpt",
+            "source": "agent",
+            "target": "ckpt",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-escalation",
+            "source": "agent",
+            "target": "escalation",
+            "label": "give_up",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "auth",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "find_user_id_by_name_zip",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "auth_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "order",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "get_order_details",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "order_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "product",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "get_product_details",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "product_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "handoff",
+            "path": [
+              "agent",
+              "escalation"
+            ],
+            "kind": "event",
+            "label": "budget hit at 6 turns",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "gate",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "recap",
+      "short": "Recap",
+      "chapter": "recap",
+      "title": "The agent you can leave running",
+      "body": [
+        "An explicit graph with typed state. Postgres checkpoints after every step, so a crash resumes the thread instead of redoing the task. Idempotency keys on writes, so the resume is safe. An approval interrupt before every write. A step budget and an error cap that end in a handoff.",
+        "On 12 τ-bench retail tasks, single-shot: wrong writes went from 0% to 0%, and cost is $1.10 per 1,000 tasks. Twelve tasks is a small sample. Rate differences under ±12 pp are noise. Trust the structure and the token counts, not the decimals."
+      ],
+      "callout": null,
+      "changes": [],
+      "code": null,
+      "in_production": [],
+      "metrics": {
+        "success_rate": 0.0,
+        "wrong_write_rate": 0.0,
+        "interventions_per_task": 0.0,
+        "tool_calls_per_task": 0.666667,
+        "tokens_per_request": 7310.166667,
+        "latency_p50_ms": 938.45,
+        "cost_per_1k_usd": 1.104325,
+        "limit_stop_rate": 0.0
+      },
+      "measurement": {
+        "variant": "hitl_budget",
+        "sample_size": 12
+      },
+      "trace_url": null,
+      "scene": {
+        "entities": [
+          {
+            "id": "customer",
+            "kind": "client",
+            "label": "Customer",
+            "sublabel": "τ-bench retail brief",
+            "col": 0,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "llm",
+            "kind": "llm",
+            "label": "LLM",
+            "sublabel": "deepseek-v4.1-flash",
+            "col": 1,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "agent",
+            "kind": "agent",
+            "label": "Support agent",
+            "sublabel": "LangGraph StateGraph",
+            "col": 2,
+            "row": 1,
+            "status": "active",
+            "badges": [
+              {
+                "text": "≤ 12 turns",
+                "tone": "info"
+              }
+            ]
+          },
+          {
+            "id": "read_tools",
+            "kind": "tool",
+            "label": "Read tools",
+            "sublabel": "7 lookups",
+            "col": 4,
+            "row": 0,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "gate",
+            "kind": "validator",
+            "label": "Approval gate",
+            "sublabel": "interrupt()",
+            "col": 3,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "write_tools",
+            "kind": "tool",
+            "label": "Write tools",
+            "sublabel": "7 actions",
+            "col": 4,
+            "row": 2,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "store",
+            "kind": "database",
+            "label": "Retail store",
+            "sublabel": "users · orders · products",
+            "col": 5,
+            "row": 1,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "ckpt",
+            "kind": "checkpointer",
+            "label": "Checkpoints",
+            "sublabel": "Postgres · per step",
+            "col": 2,
+            "row": 3,
+            "status": "active",
+            "badges": []
+          },
+          {
+            "id": "reviewer",
+            "kind": "human",
+            "label": "Reviewer",
+            "sublabel": "scripted customer",
+            "col": 3,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          },
+          {
+            "id": "escalation",
+            "kind": "queue",
+            "label": "Human queue",
+            "sublabel": "transfer_to_human_agents",
+            "col": 0,
+            "row": 3,
+            "status": "idle",
+            "badges": []
+          }
+        ],
+        "links": [
+          {
+            "id": "customer-agent",
+            "source": "customer",
+            "target": "agent",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-llm",
+            "source": "agent",
+            "target": "llm",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-read_tools",
+            "source": "agent",
+            "target": "read_tools",
+            "label": "read call",
+            "style": "dashed",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-gate",
+            "source": "agent",
+            "target": "gate",
+            "label": "write call",
+            "style": "dashed",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-write_tools",
+            "source": "gate",
+            "target": "write_tools",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "gate-reviewer",
+            "source": "gate",
+            "target": "reviewer",
+            "label": "interrupt / resume",
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "read_tools-store",
+            "source": "read_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "write_tools-store",
+            "source": "write_tools",
+            "target": "store",
+            "label": null,
+            "style": "solid",
+            "arrow": "end"
+          },
+          {
+            "id": "agent-ckpt",
+            "source": "agent",
+            "target": "ckpt",
+            "label": null,
+            "style": "solid",
+            "arrow": "both"
+          },
+          {
+            "id": "agent-escalation",
+            "source": "agent",
+            "target": "escalation",
+            "label": "give_up",
+            "style": "dashed",
+            "arrow": "end"
+          }
+        ],
+        "flows": [
+          {
+            "id": "brief",
+            "path": [
+              "customer",
+              "agent"
+            ],
+            "kind": "request",
+            "label": "brief",
+            "payload": "Done. Your request has been processed.",
+            "order": 0,
+            "duration_ms": null
+          },
+          {
+            "id": "save",
+            "path": [
+              "agent",
+              "ckpt"
+            ],
+            "kind": "event",
+            "label": "checkpoint",
+            "payload": null,
+            "order": 1,
+            "duration_ms": null
+          },
+          {
+            "id": "read",
+            "path": [
+              "agent",
+              "read_tools"
+            ],
+            "kind": "request",
+            "label": "read",
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "read_store",
+            "path": [
+              "read_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 2,
+            "duration_ms": null
+          },
+          {
+            "id": "write_call",
+            "path": [
+              "agent",
+              "gate"
+            ],
+            "kind": "request",
+            "label": "write call",
+            "payload": null,
+            "order": 3,
+            "duration_ms": null
+          },
+          {
+            "id": "interrupt",
+            "path": [
+              "gate",
+              "reviewer"
+            ],
+            "kind": "event",
+            "label": "interrupt()",
+            "payload": null,
+            "order": 4,
+            "duration_ms": null
+          },
+          {
+            "id": "approve",
+            "path": [
+              "reviewer",
+              "gate"
+            ],
+            "kind": "response",
+            "label": "approved",
+            "payload": null,
+            "order": 5,
+            "duration_ms": null
+          },
+          {
+            "id": "write",
+            "path": [
+              "gate",
+              "write_tools"
+            ],
+            "kind": "request",
+            "label": "write",
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "write_store",
+            "path": [
+              "write_tools",
+              "store"
+            ],
+            "kind": "request",
+            "label": null,
+            "payload": null,
+            "order": 6,
+            "duration_ms": null
+          },
+          {
+            "id": "reply",
+            "path": [
+              "agent",
+              "customer"
+            ],
+            "kind": "response",
+            "label": "reply",
+            "payload": null,
+            "order": 7,
+            "duration_ms": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "graph",
+            "label": "LangGraph graph",
+            "members": [
+              "agent",
+              "read_tools",
+              "gate",
+              "write_tools"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "placeholder": true,
+    "run_date": "2026-11-30",
+    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "models": [
+      {
+        "role": "generator",
+        "name": "deepseek-v4.1-flash"
+      }
+    ],
+    "datasets": [
+      {
+        "name": "τ-bench retail (test tasks)",
+        "url": "https://github.com/sierra-research/tau-bench",
+        "license": "MIT",
+        "subset": "retail test tasks with ≥1 write action, single-shot adaptation",
+        "sample_size": 12,
+        "revision": "59a200c6d575d595120f1cb70fea53cef0632f6b"
+      }
+    ],
+    "notes": "One pass per sample, n = 12 per step (stratified), seed 606. Prices: lab/config/pricing.toml version 2026-11-30-go-openrouter. Single-shot adaptation of τ-bench retail: the user message is the task instruction; there is no LLM user simulator. Numbers are not comparable to the τ-bench leaderboard. The reviewer is scripted from each task's expected actions (an upper bound on a real reviewer). Costs are at OpenCode Go list prices. Sample n=12 by default (Wilson intervals ~±25 pp on rates)."
+  }
+}
