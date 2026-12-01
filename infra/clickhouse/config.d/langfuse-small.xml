@@ -1,6 +1,6 @@
 <!--
-  Small-VPS tuning for Langfuse's ClickHouse (container limit 2 GB).
-  ClickHouse reads the cgroup limit as "physical RAM", so 0.75 caps the server near 1.5 GB.
+  Small-VPS tuning for Langfuse's ClickHouse (container limit 4 GB; it OOMs at 2 GB).
+  ClickHouse reads the cgroup limit as "physical RAM", so 0.75 caps the server near 3 GB.
   system.*_log tables grow without bound by default (the main disk-growth cause per Langfuse docs):
   every log below gets a 7-day TTL. Keys checked against the 26.3.62.3 default config.xml (spike V1).
   opentelemetry_span_log is left out: its default config sets <engine>, which forbids a separate <ttl>

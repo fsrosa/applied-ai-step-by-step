@@ -149,7 +149,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-    deploy: { resources: { limits: { memory: 2g } } }
+    deploy: { resources: { limits: { memory: 4g } } }
 
   langfuse-redis:
     <<: *defaults
