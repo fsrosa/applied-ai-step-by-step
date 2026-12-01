@@ -14,6 +14,7 @@ from langchain_core.tools import StructuredTool
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from lab.adapters.clock import VirtualClock
 from lab.lessons.multi_agent_supervisor_mcp.dataset import (
     INFO,
     TRAIN_DB_URL,
@@ -81,9 +82,12 @@ async def prepare(pctx: PrepareContext, samples: Sequence[TravelGoal]) -> Travel
 async def lifespan(
     pctx: PrepareContext, prepared: TravelResources
 ) -> AsyncIterator[TravelResources]:
-    """Open one stdio ClientSession per domain for the whole run; close them on exit."""
-    del pctx
+    """Open one stdio ClientSession per domain for the whole run; close them on exit. On a
+    virtual clock (fake and replay runs) each call's real stdio round trip is charged to it."""
     import os
+
+    clock = pctx.clock if pctx is not None else None
+    on_round_trip = clock.advance if isinstance(clock, VirtualClock) else None
 
     stack = AsyncExitStack()
     await stack.__aenter__()
@@ -98,7 +102,7 @@ async def lifespan(
             session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
             prepared.sessions[domain] = session
-            prepared.mcp[domain] = await load_session_tools(session)
+            prepared.mcp[domain] = await load_session_tools(session, on_round_trip=on_round_trip)
         yield prepared
     finally:
         await stack.__aexit__(None, None, None)

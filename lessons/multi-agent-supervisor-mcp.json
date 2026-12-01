@@ -109,7 +109,7 @@
       "title": "One travel agent, four domains, ten tools",
       "body": [
         "Each task is a MultiWOZ goal from a traveller in Cambridge. For example: *an expensive Chinese restaurant in the north for one at 16:45 on Tuesday, and a train from Bishops Stortford arriving by 12:45*. The dataset ships the venue and timetable databases for restaurants, hotels, attractions and trains.",
-        "The baseline is one agent holding all 10 tools as plain Python functions. A task counts as solved when every booking matches the goal's constraints in the database, the requested details (phone, postcode, fee) are in the reply, and booking references are quoted. One agent solves **0%** of 24 tasks with **2.00 calls** model calls each."
+        "The baseline is one agent holding all 10 tools as plain Python functions. A task counts as solved when every booking matches the goal's constraints in the database, the requested details (phone, postcode, fee) are in the reply, and booking references are quoted. One agent solves **0%** of 24 tasks with **3.21 calls** model calls each."
       ],
       "callout": {
         "kind": "insight",
@@ -133,13 +133,13 @@
       "in_production": [],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 2.0,
-        "tool_calls_per_task": 0.0,
+        "llm_calls_per_request": 3.208333,
+        "tool_calls_per_task": 2.208333,
         "handoffs_per_task": 0.0,
-        "tokens_per_request": 2602.083333,
-        "latency_p50_ms": 890.7,
+        "tokens_per_request": 4658.041667,
+        "latency_p50_ms": 1606.1,
         "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.392562
+        "cost_per_1k_usd": 0.712731
       },
       "measurement": {
         "variant": "single_inproc",
@@ -265,7 +265,7 @@
             ],
             "kind": "request",
             "label": null,
-            "payload": "Done.",
+            "payload": "Here is what I found: a and b guest house; abbey pool and astroturf pitch.",
             "order": 0,
             "duration_ms": null
           },
@@ -388,7 +388,7 @@
       "title": "Move each domain's tools behind its own MCP server",
       "body": [
         "Each domain now runs as its own MCP server: a Python process built with the official `mcp` SDK and speaking JSON-RPC over stdio. The agent discovers the tools with `list_tools` at start-up. Tool names, schemas and prompts are identical to step 1, and a test asserts it.",
-        "The model sees the same input, so behaviour stays within noise: success 0% versus 0%, inside the noise at n = 24, **2,642 tokens** tokens per task. What changes is the tool round trip, **0.0 ms** at p50 against **0.0 ms** in-process. Who owns and deploys the tools changes too."
+        "The model sees the same input, so behaviour stays within noise: success 0% versus 0%, inside the noise at n = 24, **4,722 tokens** tokens per task. What changes is the tool round trip, **1.8 ms** at p50 against **0.0 ms** in-process. Who owns and deploys the tools changes too."
       ],
       "callout": {
         "kind": "insight",
@@ -419,13 +419,13 @@
       ],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 2.0,
-        "tool_calls_per_task": 0.0,
+        "llm_calls_per_request": 3.208333,
+        "tool_calls_per_task": 2.208333,
         "handoffs_per_task": 0.0,
-        "tokens_per_request": 2642.083333,
-        "latency_p50_ms": 848.45,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.398562
+        "tokens_per_request": 4722.208333,
+        "latency_p50_ms": 1519.8725,
+        "tool_ms_p50": 1.796,
+        "cost_per_1k_usd": 0.722356
       },
       "measurement": {
         "variant": "single_mcp",
@@ -454,7 +454,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "tool p50 0.0 ms",
+                "text": "tool p50 1.8 ms",
                 "tone": "info"
               }
             ]
@@ -551,7 +551,7 @@
             ],
             "kind": "request",
             "label": null,
-            "payload": "Done.",
+            "payload": "Here is what I found: a and b guest house; abbey pool and astroturf pitch.",
             "order": 0,
             "duration_ms": null
           },
@@ -685,7 +685,7 @@
       "title": "A supervisor that delegates to one worker per domain",
       "body": [
         "The single agent becomes a supervisor and four workers. The supervisor has no domain tools. It has one handoff tool per worker, such as `ask_restaurant_worker(request)`, and it writes the final reply. Each worker is a small agent bound only to its own MCP server, with a domain prompt.",
-        "On all 24 tasks: success 0% versus 0%, inside the noise at n = 24, **4.0 handoffs** handoffs and **14.00 calls** model calls per task (one agent needed 2.00 calls), **5,600 tokens** tokens. Every handoff is a worker loop plus a supervisor turn to read its report."
+        "On all 24 tasks: success 0% versus 0%, inside the noise at n = 24, **4.0 handoffs** handoffs and **15.00 calls** model calls per task (one agent needed 3.21 calls), **6,876 tokens** tokens. Every handoff is a worker loop plus a supervisor turn to read its report."
       ],
       "callout": {
         "kind": "warning",
@@ -713,13 +713,13 @@
       "in_production": [],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 14.0,
-        "tool_calls_per_task": 1.0,
+        "llm_calls_per_request": 15.0,
+        "tool_calls_per_task": 6.0,
         "handoffs_per_task": 4.0,
-        "tokens_per_request": 5600.0,
-        "latency_p50_ms": 6721.15,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.8787
+        "tokens_per_request": 6876.375,
+        "latency_p50_ms": 7720.85,
+        "tool_ms_p50": 1.6735,
+        "cost_per_1k_usd": 1.097156
       },
       "measurement": {
         "variant": "supervisor",
@@ -1073,7 +1073,7 @@
       "title": "Half the tasks touch one domain, and one agent handles them",
       "body": [
         "MultiWOZ goals come in two shapes, so the sample is stratified: 12 goals touch one domain and 12 touch two. This step and the next show only the one-domain half.",
-        "Here the single MCP agent solves **0%** with **2.00 calls** model calls, at **$0.39** per 1,000 tasks."
+        "Here the single MCP agent solves **0%** with **2.50 calls** model calls, at **$0.53** per 1,000 tasks."
       ],
       "callout": {
         "kind": "insight",
@@ -1089,13 +1089,13 @@
       "in_production": [],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 2.0,
-        "tool_calls_per_task": 0.0,
+        "llm_calls_per_request": 2.5,
+        "tool_calls_per_task": 1.5,
         "handoffs_per_task": 0.0,
-        "tokens_per_request": 2582.333333,
-        "latency_p50_ms": 863.6,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.3896
+        "tokens_per_request": 3495.916667,
+        "latency_p50_ms": 1416.796,
+        "tool_ms_p50": 1.514,
+        "cost_per_1k_usd": 0.53365
       },
       "measurement": {
         "variant": "single_mcp_one",
@@ -1306,7 +1306,7 @@
       "chapter": "tradeoff",
       "title": "The same one-domain tasks through the supervisor",
       "body": [
-        "With only one worker to call, the supervisor still spends a turn delegating and a turn reading the report: **14.00 calls** model calls against **2.00 calls**, and **$0.86** against **$0.39** per 1,000 tasks. Success 0% versus 0%, inside the noise at n = 12.",
+        "With only one worker to call, the supervisor still spends a turn delegating and a turn reading the report: **15.00 calls** model calls against **2.50 calls**, and **$1.07** against **$0.53** per 1,000 tasks. Success 0% versus 0%, inside the noise at n = 12.",
         "On the two-domain half the comparison is 0% for one agent and 0% for the supervisor. That half is where any benefit of specialisation would have to show up."
       ],
       "callout": {
@@ -1323,13 +1323,13 @@
       "in_production": [],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 14.0,
-        "tool_calls_per_task": 1.0,
+        "llm_calls_per_request": 15.0,
+        "tool_calls_per_task": 6.0,
         "handoffs_per_task": 4.0,
-        "tokens_per_request": 5450.833333,
-        "latency_p50_ms": 6736.35,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.856325
+        "tokens_per_request": 6727.0,
+        "latency_p50_ms": 7829.5745,
+        "tool_ms_p50": 1.701,
+        "cost_per_1k_usd": 1.07475
       },
       "measurement": {
         "variant": "supervisor_one",
@@ -1635,7 +1635,7 @@
       "title": "Route by task shape: one-domain tasks skip the supervisor",
       "body": [
         "One cheap structured-output call classifies which domains a request touches. One domain goes straight to that worker, which answers the traveller. Two or more go to the supervisor.",
-        "On all 24 tasks this costs **$0.54** per 1,000 tasks against **$0.88** for supervisor-always, and success 0% versus 0%, inside the noise at n = 24. Triage picked the wrong domain set for 0% of tasks; it is scored against the goal's domains."
+        "On all 24 tasks this costs **$0.72** per 1,000 tasks against **$1.10** for supervisor-always, and success 0% versus 0%, inside the noise at n = 24. Triage picked the wrong domain set for 21% of tasks; it is scored against the goal's domains."
       ],
       "callout": {
         "kind": "tip",
@@ -1665,13 +1665,13 @@
       ],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 9.0,
-        "tool_calls_per_task": 0.5,
-        "handoffs_per_task": 2.5,
-        "tokens_per_request": 3448.916667,
-        "latency_p50_ms": 4157.2,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.541356
+        "llm_calls_per_request": 10.166667,
+        "tool_calls_per_task": 3.833333,
+        "handoffs_per_task": 2.625,
+        "tokens_per_request": 4486.916667,
+        "latency_p50_ms": 7947.7825,
+        "tool_ms_p50": 1.6235,
+        "cost_per_1k_usd": 0.716031
       },
       "measurement": {
         "variant": "routed",
@@ -1700,7 +1700,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0% misrouted",
+                "text": "21% misrouted",
                 "tone": "neutral"
               }
             ]
@@ -2100,7 +2100,7 @@
       "chapter": "recap",
       "title": "Split for ownership, route for cost",
       "body": [
-        "The tools stayed the same across three architectures. MCP moved ownership without changing behaviour. The supervisor cost $0.88 per 1,000 tasks against $0.40 for one agent, and on one-domain tasks that bought nothing measurable. Triage keeps the supervisor for the tasks that span domains.",
+        "The tools stayed the same across three architectures. MCP moved ownership without changing behaviour. The supervisor cost $1.10 per 1,000 tasks against $0.72 for one agent, and on one-domain tasks that bought nothing measurable. Triage keeps the supervisor for the tasks that span domains.",
         "Sample: 24 MultiWOZ 2.1 test goals (12 one-domain, 12 two-domain), one pass, the small model everywhere. At this size success rates carry intervals of about ±7 points. The cost and call-count differences are the robust result."
       ],
       "callout": null,
@@ -2109,13 +2109,13 @@
       "in_production": [],
       "metrics": {
         "success_rate": 0.0,
-        "llm_calls_per_request": 9.0,
-        "tool_calls_per_task": 0.5,
-        "handoffs_per_task": 2.5,
-        "tokens_per_request": 3448.916667,
-        "latency_p50_ms": 4157.2,
-        "tool_ms_p50": 0.0,
-        "cost_per_1k_usd": 0.541356
+        "llm_calls_per_request": 10.166667,
+        "tool_calls_per_task": 3.833333,
+        "handoffs_per_task": 2.625,
+        "tokens_per_request": 4486.916667,
+        "latency_p50_ms": 7947.7825,
+        "tool_ms_p50": 1.6235,
+        "cost_per_1k_usd": 0.716031
       },
       "measurement": {
         "variant": "routed",
@@ -2144,7 +2144,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "$0.54 / 1k tasks",
+                "text": "$0.72 / 1k tasks",
                 "tone": "good"
               }
             ]
@@ -2470,7 +2470,7 @@
   "provenance": {
     "placeholder": true,
     "run_date": "2026-11-30",
-    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "lab_commit": "ab2eac9980e92ce2dac865be000fb9a7d14535ae",
     "models": [
       {
         "role": "generator",

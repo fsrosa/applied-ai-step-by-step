@@ -8,6 +8,7 @@ one session, reused for every call.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -67,8 +68,11 @@ def _result_text(result: Any) -> str:
     return ""
 
 
-async def load_session_tools(session: ClientSession) -> list[StructuredTool]:
-    """LangChain tools that call `session.call_tool` (same session for every invocation)."""
+async def load_session_tools(
+    session: ClientSession, *, on_round_trip: Callable[[float], None] | None = None
+) -> list[StructuredTool]:
+    """LangChain tools that call `session.call_tool` (same session for every invocation).
+    `on_round_trip` receives each call's wall time in ms."""
     listed = await session.list_tools()
     tools: list[StructuredTool] = []
     for mcp_tool in listed.tools:
@@ -82,7 +86,10 @@ async def load_session_tools(session: ClientSession) -> list[StructuredTool]:
             _tool_name: str = mcp_tool.name,
             **kwargs: Any,
         ) -> str:
+            started = time.perf_counter()
             result = await session.call_tool(_tool_name, arguments=kwargs)
+            if on_round_trip is not None:
+                on_round_trip((time.perf_counter() - started) * 1000)
             return _result_text(result)
 
         def _run(**kwargs: Any) -> str:

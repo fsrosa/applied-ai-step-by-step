@@ -136,30 +136,61 @@ VARIANTS = [
 ]
 
 
+_DOMAIN_WORDS: dict[str, tuple[str, ...]] = {
+    "restaurant": ("restaurant", "food", "eat", "dine"),
+    "hotel": ("hotel", "guesthouse", "place to stay", "stay"),
+    "attraction": ("attraction", "museum", "college", "park", "theatre", "cinema", "visit"),
+    "train": ("train",),
+}
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _requested(text: str) -> list[str]:
+    lowered = text.lower()
+    return [d for d in DOMAINS if any(w in lowered for w in _DOMAIN_WORDS[d])] or ["hotel"]
+
+
+def _train_args(text: str) -> dict[str, str] | None:
+    lowered = text.lower()
+    route = re.search(r"from ([a-z ]+?) to ([a-z ]+?)(?:[.,]| on | and | leaving| arriv)", lowered)
+    day = next((d for d in _DAYS if d in lowered), None)
+    if route is None or day is None:
+        return None
+    return {"departure": route.group(1).strip(), "destination": route.group(2).strip(), "day": day}
+
+
+def _plan(domain: str, request: str, results: Sequence[str]) -> ToolCall | None:
+    """Search, then look up the first match: the next call given this domain's results."""
+    if not results:
+        if domain == "train":
+            args = _train_args(request)
+            return (
+                None
+                if args is None
+                else ToolCall(id="", name="find_trains", arguments=json.dumps(args))
+            )
+        return ToolCall(id="", name=f"find_{domain}s", arguments="{}")
+    if domain == "train" or len(results) > 1:
+        return None
+    try:
+        first = json.loads(results[0])["results"][0]["name"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return ToolCall(id="", name=f"get_{domain}", arguments=json.dumps({"name": first}))
+
+
 def fake_responder(req: ChatRequest) -> FakeReply | str:
-    """Offline preview: triage JSON, one tool call at a time, then a short reply."""
+    """Offline preview: triage JSON; workers and the single agent search each requested domain
+    and look up the first match; the supervisor hands off to every worker, then combines."""
     if req.role != "generator":
         return "OK"
+    request = next((m.content or "" for m in req.messages if m.role == "user"), "")
     if req.response_format:
-        text = next(
-            (m.content or "" for m in reversed(req.messages) if m.role == "user"), ""
-        ).lower()
-        domains = [d for d in DOMAINS if d in text] or ["hotel"]
-        return json.dumps({"domains": domains})
-    prior = {tc.name for m in req.messages if m.role == "assistant" for tc in (m.tool_calls or ())}
+        return json.dumps({"domains": _requested(request)})
     tool_names = {t.name for t in (req.tools or ())}
-    last = req.messages[-1]
-    if last.role == "tool" and prior & {
-        "book_hotel",
-        "book_restaurant",
-        "book_train",
-        "get_attraction",
-    }:
-        blob = " ".join(m.content or "" for m in req.messages if m.role == "tool")
-        refs = re.findall(r"Reference: ([A-F0-9]{8})", blob)
-        return " ".join(f"Reference: {r}." for r in refs) or "Done."
     if not tool_names:
         return "Done."
+    prior = {tc.name for m in req.messages if m.role == "assistant" for tc in (m.tool_calls or ())}
     handoffs = sorted(n for n in tool_names if n.startswith("ask_"))
     if handoffs:
         for name in handoffs:
@@ -167,12 +198,34 @@ def fake_responder(req: ChatRequest) -> FakeReply | str:
                 return FakeReply(
                     tool_calls=(
                         ToolCall(
-                            id="h",
+                            id=f"call_{name}",
                             name=name,
                             arguments=json.dumps({"request": "Handle this domain."}),
                         ),
                     )
                 )
         return "Combined reply."
-    name = next((n for n in sorted(tool_names) if n not in prior), sorted(tool_names)[0])
-    return FakeReply(tool_calls=(ToolCall(id="t", name=name, arguments="{}"),))
+    calls = {tc.id: tc.name for m in req.messages if m.role == "assistant" for tc in m.tool_calls}
+    results: dict[str, list[str]] = {}
+    for m in req.messages:
+        if m.role == "tool" and not (m.content or "").startswith("Error"):
+            name = calls.get(m.tool_call_id or "", m.name or "")
+            domain = name.split("_", 1)[-1].removesuffix("s")
+            results.setdefault(domain, []).append(m.content or "")
+    domains = [d for d in _requested(request) if f"find_{d}s" in tool_names] or [
+        d for d in DOMAINS if f"find_{d}s" in tool_names
+    ]
+    for domain in domains:
+        call = _plan(domain, request, results.get(domain, []))
+        if call is not None and len(calls) < 8:
+            step = len(calls)
+            return FakeReply(tool_calls=(call.model_copy(update={"id": f"call_{step}"}),))
+    names = []
+    for found in results.values():
+        try:
+            names.append(
+                json.loads(found[-1]).get("name") or json.loads(found[0])["results"][0]["name"]
+            )
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            continue
+    return "Here is what I found: " + "; ".join(names) + "." if names else "Done."
