@@ -1,4 +1,4 @@
-"""Scenario 12 and the placeholder rule of scenario 11."""
+"""Scenario 12: publishing and unpublishing lessons."""
 
 from __future__ import annotations
 
@@ -45,11 +45,10 @@ async def test_unpublishing_sets_coming_soon(tmp_path: Path) -> None:
     assert _status(h.io) == "coming_soon"
 
 
-async def test_publishing_a_placeholder_is_refused(tmp_path: Path) -> None:
+async def test_publishing_a_placeholder_is_allowed(tmp_path: Path) -> None:
     h = await _exported(tmp_path, "fake")
-    [issue] = publish_lesson("toy-lesson", "ready", h.io, TODAY)
-    assert issue.code == codes.PLACEHOLDER_LESSON
-    assert _status(h.io) == "coming_soon"
+    assert publish_lesson("toy-lesson", "ready", h.io, TODAY) == []
+    assert _status(h.io) == "ready"
 
 
 async def test_publishing_without_an_exported_file_is_refused(tmp_path: Path) -> None:

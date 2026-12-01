@@ -465,7 +465,7 @@ def _publish(lesson_id: str, status: Any) -> None:
 
 @app.command()
 def publish(lesson_id: LessonArg) -> None:
-    """Mark a lesson `ready` in the catalog (refuses placeholder numbers)."""
+    """Mark a lesson `ready` in the catalog."""
     _publish(lesson_id, "ready")
 
 

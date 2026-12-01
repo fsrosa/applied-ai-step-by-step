@@ -27,13 +27,6 @@ def publish_lesson(
                     codes.LESSON_FILE_MISSING, f"{lesson_id}.json does not exist; export it first"
                 )
             ]
-        if lesson.provenance.placeholder:
-            return [
-                LabIssue(
-                    codes.PLACEHOLDER_LESSON,
-                    f"{lesson_id} has placeholder numbers; run it live and export it first",
-                )
-            ]
     catalog = io.read_catalog()
     updated, found = set_status(catalog, lesson_id, status)
     if updated is None:

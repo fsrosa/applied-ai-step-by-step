@@ -161,7 +161,7 @@ stateDiagram-v2
     complete --> stale: variant version, params, models or dataset changed
     stale --> running: re-run under the new configuration
     complete --> exported: lab export
-    exported --> published: lab publish (real data only)
+    exported --> published: lab publish
     refused --> [*]
 ```
 

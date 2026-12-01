@@ -78,20 +78,8 @@ def test_a_ready_lesson_cannot_ship_an_invalid_file() -> None:
     ]
 
 
-def test_a_ready_lesson_cannot_ship_placeholder_numbers() -> None:
-    found = repository_issues(
-        build_catalog("ready"),
-        {LESSON_FILE: build_lesson(placeholder=True)},
-        {},
-        {
-            "catalog.json": canonical_json(build_catalog("ready")),
-            LESSON_FILE: canonical_json(build_lesson(placeholder=True)),
-        },
-    )
-    assert [(i.code, i.path) for i in found] == [
-        (codes.READY_LESSON_INVALID, "tracks[0].lessons[0].status")
-    ]
-    assert "placeholder" in found[0].message
+def test_a_ready_lesson_may_ship_placeholder_numbers() -> None:
+    assert repo(build_catalog("ready"), {LESSON_FILE: build_lesson(placeholder=True)}) == []
 
 
 def test_catalog_and_lesson_titles_must_match() -> None:

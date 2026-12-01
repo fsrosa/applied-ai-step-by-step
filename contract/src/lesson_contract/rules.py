@@ -573,8 +573,6 @@ def _not_ready_reason(
         return f"{name} does not validate"
     if lesson is None:
         return f"{name} does not exist"
-    if lesson.provenance.placeholder:
-        return "its numbers are placeholders (provenance.placeholder is true)"
     return None
 
 

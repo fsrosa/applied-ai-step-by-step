@@ -216,7 +216,7 @@ Shape, enums, lengths and ranges are Pydantic field constraints (reported by `ch
 | `code_too_long` | Code snippets have at most 40 lines. |
 | `measurement_missing` | A step with any measured value names its variant and sample size. |
 | `duplicate_catalog_id` | Track ids and lesson ids are unique across the catalog. |
-| `ready_lesson_invalid` | A `ready` lesson has a file that validates and is not a placeholder. |
+| `ready_lesson_invalid` | A `ready` lesson has a file that validates. |
 | `catalog_title_mismatch` | Catalog title equals the lesson file's title. |
 | `orphan_lesson_file` | Every lesson file is listed in the catalog. |
 | `lesson_id_filename_mismatch` | File name stem equals the lesson id. |
@@ -240,7 +240,7 @@ Every `Issue` has a `severity` (`error`, the default, or `warning`). Model valid
    - Every format groups thousands with `,` (`1,234.6 s`, `$1,234.50`, `4,900 tokens`) and pads decimals to the requested count.
    - `duration_ms` rounds the ms value to `precision` first and picks the unit on that rounded value: `< 1000` → `<n> ms`; otherwise the original value in seconds, rounded once to one decimal (`999.6` at precision 0 → `1.0 s`).
    - `integer`/`decimal` append ` <unit>` (one space) when `unit` is set; `null` → `—` (U+2014) with no unit.
-5. **Optional blocks.** Hide `callout`, `code`, `trace_url`, `measurement`, `in_production` when `null`/empty. Show a visible "illustrative numbers" banner when `provenance.placeholder` is `true`.
+5. **Optional blocks.** Hide `callout`, `code`, `trace_url`, `measurement`, `in_production` when `null`/empty.
 6. **Catalog.** `ready` → linked lesson. `coming_soon` → visible, non-navigable "coming soon" entry (preview builds may link to it if a file exists).
 
 ```mermaid

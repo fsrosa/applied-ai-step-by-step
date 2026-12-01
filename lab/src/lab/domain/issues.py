@@ -20,7 +20,6 @@ GATEWAY_CACHE_HIT = "gateway_cache_hit"  # E12
 ENRICHMENT_MISSING = "enrichment_missing"  # E13
 CONTRACT_WARNING = "contract_warning"
 UNKNOWN_LESSON = "unknown_lesson"
-PLACEHOLDER_LESSON = "placeholder_lesson"
 LESSON_FILE_MISSING = "lesson_file_missing"
 
 

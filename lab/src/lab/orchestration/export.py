@@ -271,8 +271,8 @@ def export_lesson(
 
     claims = check_claims([ClaimCheck(c.description, c.holds) for c in lesson.claims], results)
     if results.provenance.placeholder:
-        # Fake and replayed numbers are illustrative: claims are reported, not enforced. A
-        # placeholder can never be published, and live runs enforce every claim.
+        # Fake and replayed numbers are illustrative: claims are reported, not enforced. Live
+        # runs enforce every claim.
         claims = [LabIssue(i.code, i.message, i.variant, blocking=False) for i in claims]
     report.issues += claims
 

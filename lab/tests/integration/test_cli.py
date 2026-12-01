@@ -100,14 +100,13 @@ def test_export_refuses_a_lessons_dir_whose_catalog_lacks_the_lesson(tmp_path: P
     assert not (tmp_path / "lessons" / f"{LESSON.id}.json").exists()
 
 
-def test_publish_refuses_placeholder_numbers(tmp_path: Path) -> None:
+def test_publish_accepts_placeholder_numbers(tmp_path: Path) -> None:
     paths = _tree(tmp_path)
     _invoke(*paths, "run", LESSON.id, "--fake")
     _invoke(*paths, "export", LESSON.id)
-    before = (tmp_path / "lessons" / "catalog.json").read_bytes()
     result = _invoke(*paths, "publish", LESSON.id)
-    assert result.exit_code == 1
-    assert (tmp_path / "lessons" / "catalog.json").read_bytes() == before
+    assert result.exit_code == 0, result.output
+    assert '"ready"' in (tmp_path / "lessons" / "catalog.json").read_text()
 
 
 @pytest.mark.filterwarnings("ignore:A test tried to use socket")  # tiktoken falls back offline

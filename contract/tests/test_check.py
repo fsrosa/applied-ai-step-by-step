@@ -98,10 +98,10 @@ def test_rule_violations_are_reported_per_file(tree: Path) -> None:
     ]
 
 
-def test_a_ready_placeholder_lesson_is_rejected(tree: Path) -> None:
+def test_a_ready_placeholder_lesson_is_accepted(tree: Path) -> None:
     path = tree / "lessons" / f"{LESSON_ID}.json"
     path.write_text(path.read_text().replace('"placeholder": false', '"placeholder": true'))
-    assert check(tree) == [("catalog.json", codes.READY_LESSON_INVALID)]
+    assert check(tree) == []
 
 
 def test_a_missing_catalog_is_reported(tree: Path) -> None:
@@ -118,13 +118,15 @@ def test_the_lab_can_validate_lessons_without_caring_about_generated_schemas(tre
 def test_validating_without_schemas_still_catches_broken_lessons(tree: Path) -> None:
     (tree / "schema" / "lesson.schema.json").write_text("{}")
     path = tree / "lessons" / f"{LESSON_ID}.json"
-    path.write_text(path.read_text().replace('"placeholder": false', '"placeholder": true'))
+    path.write_text(path.read_text().replace('"placeholder": false', '"placeholder": "maybe"'))
 
     assert [(i.file, i.code) for i in validate_repository(tree / "lessons", TODAY)] == [
-        ("catalog.json", codes.READY_LESSON_INVALID)
+        (f"{LESSON_ID}.json", codes.INVALID_SHAPE),
+        ("catalog.json", codes.READY_LESSON_INVALID),
     ]
     assert [i.code for i in run_check(tree / "lessons", None, TODAY)] == [
-        codes.READY_LESSON_INVALID
+        codes.INVALID_SHAPE,
+        codes.READY_LESSON_INVALID,
     ]
 
 
