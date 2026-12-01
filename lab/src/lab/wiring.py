@@ -139,11 +139,13 @@ def offline_deps(s: Settings, o: Overrides, mode: Mode = "live") -> Deps:
 def fake_deps(s: Settings, o: Overrides, lesson: LessonModule[Any, Any, Any]) -> Deps:
     clock = VirtualClock()
     ups = upstreams(s)
+    gateway = FakeGateway(ups, responder=lesson.fake_responder, clock=clock)
     return _base(
         s,
         o,
         "fake",
-        gateway=FakeGateway(ups, responder=lesson.fake_responder, clock=clock),
+        gateway=gateway,
+        traces=FakeTraceReader(source=gateway.traces),
         clock=clock,
         counter=CharCounter(),
         embeddings=HashEmbedder(ups),

@@ -365,7 +365,7 @@
       "title": "One trace per request, one span per step",
       "body": [
         "Wrap the request handler and each pipeline step with the Langfuse SDK's `@observe`. The result is a root span `triage` with children `classify`, `validate` and `draft`. The SDK is OpenTelemetry-based, so the gateway receives a `traceparent` header and its generations nest under the step that made them, with model, tokens and cost attached.",
-        "Requests traced: **0%**. The trace view now splits the time: classify span p50 **—**, draft span p50 —. The slow step is the classifier.",
+        "Requests traced: **100%**. The trace view now splits the time: classify span p50 **985 ms**, draft span p50 916 ms. The slow step is the classifier.",
         "End-to-end p50 is 1.9 s, vs 1.9 s without app spans. Spans are exported in the background, off the request path."
       ],
       "callout": {
@@ -398,11 +398,11 @@
       "metrics": {
         "latency_p50_ms": 1853.35,
         "latency_p95_ms": 2163.42,
-        "classify_p50_ms": null,
-        "draft_p50_ms": null,
+        "classify_p50_ms": 985.2,
+        "draft_p50_ms": 915.7,
         "cost_per_1k_usd": 0.141182,
         "intent_accuracy": 0.025,
-        "traced_share": 0.0,
+        "traced_share": 1.0,
         "prompt_linked_share": 0.0
       },
       "measurement": {
@@ -462,7 +462,7 @@
             "status": "idle",
             "badges": [
               {
-                "text": "0% traced",
+                "text": "100% traced",
                 "tone": "good"
               }
             ]
@@ -487,11 +487,11 @@
             "status": "active",
             "badges": [
               {
-                "text": "classify —",
+                "text": "classify 985 ms",
                 "tone": "warning"
               },
               {
-                "text": "draft —",
+                "text": "draft 916 ms",
                 "tone": "neutral"
               }
             ]
@@ -700,11 +700,11 @@
       "metrics": {
         "latency_p50_ms": 1853.35,
         "latency_p95_ms": 2163.42,
-        "classify_p50_ms": null,
-        "draft_p50_ms": null,
+        "classify_p50_ms": 985.2,
+        "draft_p50_ms": 915.7,
         "cost_per_1k_usd": 0.141182,
         "intent_accuracy": 0.025,
-        "traced_share": 0.0,
+        "traced_share": 1.0,
         "prompt_linked_share": 0.0
       },
       "measurement": {
@@ -764,7 +764,7 @@
             "status": "idle",
             "badges": [
               {
-                "text": "0% traced",
+                "text": "100% traced",
                 "tone": "good"
               }
             ]
@@ -881,7 +881,7 @@
       "title": "Every LLM call tied to the prompt version that produced it",
       "body": [
         "Move both prompts into Langfuse prompt management. The classifier has two versions: version 1 asks for `{\"intent\": ...}`, version 2 asks for a short `reasoning` field before the intent. The app fetches the prompt at runtime (the SDK caches it), and each generation is linked to the version it used.",
-        "Prompt-linked calls: **0%**. Filtering traces by `banking77-intent-classifier` version 2 shows the pattern: classify span p50 —, and a reasoning paragraph on every call: *The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery…*."
+        "Prompt-linked calls: **100%**. Filtering traces by `banking77-intent-classifier` version 2 shows the pattern: classify span p50 949 ms, and a reasoning paragraph on every call: *The customer mentions waiting for a card that was ordered over a week ago, which matches a delivery…*."
       ],
       "callout": {
         "kind": "insight",
@@ -912,12 +912,12 @@
       "metrics": {
         "latency_p50_ms": 1851.9,
         "latency_p95_ms": 2174.555,
-        "classify_p50_ms": null,
-        "draft_p50_ms": null,
+        "classify_p50_ms": 948.5,
+        "draft_p50_ms": 901.65,
         "cost_per_1k_usd": 0.141182,
         "intent_accuracy": 0.025,
-        "traced_share": 0.0,
-        "prompt_linked_share": 0.0
+        "traced_share": 1.0,
+        "prompt_linked_share": 1.0
       },
       "measurement": {
         "variant": "v2_managed",
@@ -1001,7 +1001,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "classify —",
+                "text": "classify 949 ms",
                 "tone": "warning"
               },
               {
@@ -1177,7 +1177,7 @@
       "title": "Roll back by moving a label, not by deploying",
       "body": [
         "Point the `production` label back at version 1. The app picks it up on the next cache refresh, with no build and no deploy.",
-        "Classify span p50 goes from — to **—**, latency p95 from 2.2 s to 1.6 s, cost per 1,000 requests from $0.14 to $0.11. Intent accuracy is 3% with version 1 vs 3% with version 2.",
+        "Classify span p50 goes from 949 ms to **488 ms**, latency p95 from 2.2 s to 1.6 s, cost per 1,000 requests from $0.14 to $0.11. Intent accuracy is 3% with version 1 vs 3% with version 2.",
         "Here the traces did the diagnosis: one slow span, one prompt version, one field the classifier did not need. They do not decide whether the reasoning field was worth it. That takes an eval (see the evals lesson)."
       ],
       "callout": {
@@ -1199,12 +1199,12 @@
       "metrics": {
         "latency_p50_ms": 1376.15,
         "latency_p95_ms": 1625.51,
-        "classify_p50_ms": null,
-        "draft_p50_ms": null,
+        "classify_p50_ms": 488.3,
+        "draft_p50_ms": 901.65,
         "cost_per_1k_usd": 0.113547,
         "intent_accuracy": 0.025,
-        "traced_share": 0.0,
-        "prompt_linked_share": 0.0
+        "traced_share": 1.0,
+        "prompt_linked_share": 1.0
       },
       "measurement": {
         "variant": "v1_managed",
@@ -1288,7 +1288,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "classify —",
+                "text": "classify 488 ms",
                 "tone": "good"
               },
               {
@@ -1463,8 +1463,8 @@
       "chapter": "tradeoff",
       "title": "Sampling: fewer traces, fewer answers",
       "body": [
-        "At high volume, tracing every request costs storage and ingestion. With a sample rate of 0.25, the SDK keeps about a quarter of traces, deciding once per trace from its id: requests traced 0%, prompt-linked calls 0%.",
-        "Span medians from the sampled traces stay close to the full picture: classify p50 — vs — with every request traced. Rare events do not survive sampling: a failure seen in 1 request out of 200 is gone three times out of four.",
+        "At high volume, tracing every request costs storage and ingestion. With a sample rate of 0.25, the SDK keeps about a quarter of traces, deciding once per trace from its id: requests traced 33%, prompt-linked calls 33%.",
+        "Span medians from the sampled traces stay close to the full picture: classify p50 507 ms vs 488 ms with every request traced. Rare events do not survive sampling: a failure seen in 1 request out of 200 is gone three times out of four.",
         "The gateway followed the app's sampling decision: unsampled requests left no trace at all."
       ],
       "callout": {
@@ -1488,12 +1488,12 @@
       "metrics": {
         "latency_p50_ms": 1376.15,
         "latency_p95_ms": 1625.51,
-        "classify_p50_ms": null,
-        "draft_p50_ms": null,
+        "classify_p50_ms": 506.5,
+        "draft_p50_ms": 862.4,
         "cost_per_1k_usd": 0.113547,
         "intent_accuracy": 0.025,
-        "traced_share": 0.0,
-        "prompt_linked_share": 0.0
+        "traced_share": 0.325,
+        "prompt_linked_share": 0.325
       },
       "measurement": {
         "variant": "v1_sampled_25",
@@ -1552,7 +1552,7 @@
             "status": "idle",
             "badges": [
               {
-                "text": "0% traced",
+                "text": "33% traced",
                 "tone": "warning"
               }
             ]
@@ -1582,7 +1582,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "classify —",
+                "text": "classify 507 ms",
                 "tone": "good"
               },
               {
@@ -1681,7 +1681,7 @@
       "chapter": "recap",
       "title": "Recap: from loose calls to an answer",
       "body": [
-        "Gateway logs showed 0% of requests as traces. Request traces with spans showed the classifier as the slow step (— vs —). Cost per trace matched the provider's prices because the gateway was configured with them. Prompt versions tied every call to the change that caused it, and moving a label back took p95 from 2.2 s to 1.6 s.",
+        "Gateway logs showed 0% of requests as traces. Request traces with spans showed the classifier as the slow step (985 ms vs 916 ms). Cost per trace matched the provider's prices because the gateway was configured with them. Prompt versions tied every call to the change that caused it, and moving a label back took p95 from 2.2 s to 1.6 s.",
         "Methodology: 200 Banking77 test messages (CC-BY-4.0), stratified by intent, one pass per variant through LiteLLM to a self-hosted Langfuse v4. Span latencies, trace completeness and prompt links are read back from Langfuse's API after ingestion. End-to-end latency, cost and accuracy are the lab's own measurements. The lab pins prompt versions instead of moving labels, so variants can run interleaved."
       ],
       "callout": null,
@@ -1868,7 +1868,7 @@
   "provenance": {
     "placeholder": true,
     "run_date": "2026-11-30",
-    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "lab_commit": "8fe4340c68ace39fbe9286f94aab1da57c31f782",
     "models": [
       {
         "role": "classifier",

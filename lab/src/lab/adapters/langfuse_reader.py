@@ -15,15 +15,24 @@ log = logging.getLogger(__name__)
 
 
 class FakeTraceReader:
-    """Returns recorded observation lists keyed by trace id."""
+    """Returns recorded observation lists keyed by trace id; `source` is read live (a
+    `FakeGateway.traces` log), so generations logged during the run are visible to enrichment."""
 
-    def __init__(self, fixtures: Mapping[str, Sequence[JSON]] | None = None) -> None:
+    def __init__(
+        self,
+        fixtures: Mapping[str, Sequence[JSON]] | None = None,
+        *,
+        source: Mapping[str, Sequence[JSON]] | None = None,
+    ) -> None:
         self._fixtures = {k: list(v) for k, v in (fixtures or {}).items()}
+        self._source = source
         self.calls: list[str] = []
 
     async def observations(self, trace_id: str) -> list[JSON]:
         self.calls.append(trace_id)
-        return list(self._fixtures.get(trace_id, []))
+        if trace_id in self._fixtures:
+            return list(self._fixtures[trace_id])
+        return list((self._source or {}).get(trace_id, []))
 
 
 class LangfuseTraceReader:

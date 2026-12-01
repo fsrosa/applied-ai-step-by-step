@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from lab.domain.types import SampleRecord
+from lab.adapters.langfuse_reader import FakeTraceReader
+from lab.domain.types import JSON, SampleRecord
 from lab.lesson_api import Enrichment, Scores
 from lab.lessons.observability_langfuse.trace_shape import enrichment_scores, summarize_trace
 from lab.ports import TraceReader
@@ -35,7 +36,14 @@ async def enrich(reader: TraceReader, records: Sequence[SampleRecord]) -> Mappin
             scores["trace_complete"] = False
             out[record.sample_id] = scores
             continue
-        observations = await reader.observations(record.trace_id)
+        observations: list[JSON] = list(await reader.observations(record.trace_id))
+        if isinstance(reader, FakeTraceReader) and record.traced:
+            # The no-op tracer emits no spans offline; the record's stage timings stand in.
+            observations += [
+                {"type": "SPAN", "name": name, "latency": durations[-1] / 1000}
+                for name, durations in record.stages.items()
+                if durations
+            ]
         summary = summarize_trace(observations, traced=record.traced)
         scores = enrichment_scores(summary)
         scores["lab_llm_calls"] = lab_calls

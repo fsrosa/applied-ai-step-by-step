@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from lab.domain.hashing import request_hash
 from lab.domain.types import (
+    JSON,
     ChatRequest,
     ChatResult,
     EmbedResult,
@@ -20,7 +21,7 @@ from lab.domain.types import (
     RerankResult,
     Usage,
 )
-from lab.ports import Clock
+from lab.ports import CALL_SCOPE, Clock
 
 __all__ = ["FakeGateway", "FakeReply", "FakeReranker", "HashEmbedder", "Responder"]
 
@@ -56,6 +57,8 @@ class FakeGateway:
     base_latency_ms: float = 400.0
     ms_per_output_token: float = 12.0
     requests: list[ChatRequest] = field(default_factory=list)
+    # Generations per sampled trace id, shaped like Langfuse observations (`FakeTraceReader`).
+    traces: dict[str, list[JSON]] = field(default_factory=dict)
 
     async def complete(self, req: ChatRequest) -> ChatResult:
         self.requests.append(req)
@@ -77,6 +80,7 @@ class FakeGateway:
         )
         if self.clock is not None:
             await self.clock.sleep(latency / 1000)
+        self._trace(req, usage, latency)
         return ChatResult(
             content=reply.content,
             tool_calls=reply.tool_calls,
@@ -87,6 +91,24 @@ class FakeGateway:
             upstream_model=reply.upstream_model or self.upstreams.get(req.alias, req.alias),
             cache_hit=reply.cache_hit,
             attempted_fallbacks=reply.attempted_fallbacks,
+        )
+
+    def _trace(self, req: ChatRequest, usage: Usage, latency_ms: float) -> None:
+        scope = CALL_SCOPE.get()
+        parent = scope.traceparent if scope is not None else None
+        if not parent or not parent.endswith("-01"):
+            return
+        raw_meta = req.proxy.get("metadata")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        self.traces.setdefault(parent.split("-")[1], []).append(
+            {
+                "type": "GENERATION",
+                "name": f"generation-{req.role}",
+                "latency": latency_ms / 1000,
+                "usage": {"input": usage.prompt_tokens, "output": usage.completion_tokens},
+                "promptName": meta.get("existing_prompt_name"),
+                "promptVersion": meta.get("existing_prompt_version"),
+            }
         )
 
     def _next(self, req: ChatRequest) -> FakeReply | str:
