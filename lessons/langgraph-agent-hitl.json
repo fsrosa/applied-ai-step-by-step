@@ -113,7 +113,7 @@
       "title": "One agent, 15 tools, and nothing between a guess and a refund",
       "body": [
         "Each task comes from τ-bench retail: a customer brief such as *\"exchange the mechanical keyboard for one with clicky switches\"*, a mock store with users, orders and products, and 15 tools. Seven of them change data: cancel, modify, return, exchange.",
-        "The first version is the textbook loop. The model picks a tool, the tool runs, the result goes back, and it repeats until the model answers. It solves **0%** of tasks. In **0%** it executed a write the customer never asked for."
+        "The first version is the textbook loop. The model picks a tool, the tool runs, the result goes back, and it repeats until the model answers. It solves **83%** of tasks. In **8%** it executed a write the customer never asked for."
       ],
       "callout": {
         "kind": "warning",
@@ -136,13 +136,13 @@
       },
       "in_production": [],
       "metrics": {
-        "success_rate": 0.0,
-        "wrong_write_rate": 0.0,
+        "success_rate": 0.833333,
+        "wrong_write_rate": 0.083333,
         "interventions_per_task": null,
-        "tool_calls_per_task": 1.0,
-        "tokens_per_request": 8447.916667,
-        "latency_p50_ms": 1060.8,
-        "cost_per_1k_usd": 1.276637,
+        "tool_calls_per_task": 5.0,
+        "tokens_per_request": 29143.666667,
+        "latency_p50_ms": 3253.25,
+        "cost_per_1k_usd": 4.418875,
         "limit_stop_rate": 0.0
       },
       "measurement": {
@@ -202,7 +202,7 @@
             "status": "warning",
             "badges": [
               {
-                "text": "0% wrong",
+                "text": "8% wrong",
                 "tone": "bad"
               }
             ]
@@ -277,7 +277,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -385,7 +385,7 @@
             ],
             "kind": "request",
             "label": "exchange items",
-            "payload": "exchange items → wrong variant",
+            "payload": "cancel_pending_order {'order_id': '#W9284598', 'reason': 'ordered by mistake'}",
             "order": 7,
             "duration_ms": null
           },
@@ -434,7 +434,7 @@
       "title": "The process dies right after a write. Now what?",
       "body": [
         "Agent runs last tens of seconds and many calls. Deploys, OOM kills and node restarts happen inside that window. We inject a crash right after the first write commits, before the graph has saved anything.",
-        "With no saved state the only option is to start over. The rerun reads everything again and pays for every call again: **8,448 tokens** tokens per task against **8,448 tokens**. It also meets a store that has already changed. The order it wants to cancel is no longer pending. Success 0% versus 0%, inside the noise at n = 12."
+        "With no saved state the only option is to start over. The rerun reads everything again and pays for every call again: **47,930 tokens** tokens per task against **29,144 tokens**. It also meets a store that has already changed. The order it wants to cancel is no longer pending. Success 83% versus 83%, inside the noise at n = 12."
       ],
       "callout": {
         "kind": "insight",
@@ -457,13 +457,13 @@
       },
       "in_production": [],
       "metrics": {
-        "success_rate": 0.0,
-        "wrong_write_rate": 0.0,
+        "success_rate": 0.833333,
+        "wrong_write_rate": 0.083333,
         "interventions_per_task": null,
-        "tool_calls_per_task": 1.0,
-        "tokens_per_request": 8447.916667,
-        "latency_p50_ms": 1060.8,
-        "cost_per_1k_usd": 1.276637,
+        "tool_calls_per_task": 9.0,
+        "tokens_per_request": 47929.666667,
+        "latency_p50_ms": 5566.15,
+        "cost_per_1k_usd": 7.271162,
         "limit_stop_rate": 0.0
       },
       "measurement": {
@@ -603,7 +603,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -724,7 +724,7 @@
       "title": "Checkpoint every step, resume the thread instead of the task",
       "body": [
         "LangGraph saves graph state after every step to a checkpointer, keyed by `thread_id`. Ours is Postgres. After the crash the runner calls the same thread again with no new input, and the graph continues from the last saved step.",
-        "Resume has its own trap. The crash hit after the write but before the checkpoint, so the write step runs again. Write tools take an idempotency key derived from the tool call id, so the replay returns the stored result and changes nothing (0 replayed writes absorbed). Tokens fall back to **7,161 tokens** per task."
+        "Resume has its own trap. The crash hit after the write but before the checkpoint, so the write step runs again. Write tools take an idempotency key derived from the tool call id, so the replay returns the stored result and changes nothing (12 replayed writes absorbed). Tokens fall back to **29,144 tokens** per task."
       ],
       "callout": {
         "kind": "tip",
@@ -754,13 +754,13 @@
         "Every write tool gets an idempotency key and an audit record before a model is allowed to call it. That rule prevents a whole class of incidents that no prompt change can."
       ],
       "metrics": {
-        "success_rate": 0.0,
-        "wrong_write_rate": 0.0,
+        "success_rate": 0.833333,
+        "wrong_write_rate": 0.083333,
         "interventions_per_task": null,
-        "tool_calls_per_task": 0.666667,
-        "tokens_per_request": 7160.5,
-        "latency_p50_ms": 933.8,
-        "cost_per_1k_usd": 1.081875,
+        "tool_calls_per_task": 5.0,
+        "tokens_per_request": 29143.666667,
+        "latency_p50_ms": 3474.15,
+        "cost_per_1k_usd": 4.418875,
         "limit_stop_rate": 0.0
       },
       "measurement": {
@@ -923,7 +923,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -1045,7 +1045,7 @@
       "body": [
         "Writes now route through an approval node that calls `interrupt()`. The graph stops, the checkpoint holds the pending tool call, and the run continues only when it receives `Command(resume=decision)`. Reads still run freely.",
         "The reviewer is scripted so runs are reproducible. It plays the customer, who knows what they asked for, and approves a write only if it matches one of the task's expected actions. That makes it an upper bound on a real reviewer, and it makes wrong writes **0%** by construction.",
-        "What the step measures is how often the agent needed correcting: **0.00 per task** rejections per task. The agent receives each rejection as a tool result and tries again. Success 0% versus 0%, inside the noise at n = 12."
+        "What the step measures is how often the agent needed correcting: **0.33 per task** rejections per task. The agent receives each rejection as a tool result and tries again. Success 83% versus 83%, inside the noise at n = 12."
       ],
       "callout": {
         "kind": "warning",
@@ -1072,13 +1072,13 @@
       },
       "in_production": [],
       "metrics": {
-        "success_rate": 0.0,
+        "success_rate": 0.833333,
         "wrong_write_rate": 0.0,
-        "interventions_per_task": 0.0,
-        "tool_calls_per_task": 0.583333,
-        "tokens_per_request": 7003.833333,
-        "latency_p50_ms": 952.25,
-        "cost_per_1k_usd": 1.057962,
+        "interventions_per_task": 0.333333,
+        "tool_calls_per_task": 5.0,
+        "tokens_per_request": 29119.5,
+        "latency_p50_ms": 3363.05,
+        "cost_per_1k_usd": 4.41525,
         "limit_stop_rate": 0.0
       },
       "measurement": {
@@ -1193,7 +1193,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0.00 per task rejected",
+                "text": "0.33 per task rejected",
                 "tone": "warning"
               }
             ]
@@ -1282,7 +1282,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -1318,7 +1318,7 @@
             ],
             "kind": "request",
             "label": "exchange_delivered_order_items",
-            "payload": "exchange_delivered_order_items (mismatched item)",
+            "payload": "{'tool': 'cancel_pending_order', 'args': {'order_id': '#W2890441', 'reason': 'no longer needed'}, 'id': 'call_wrong_128…",
             "order": 2,
             "duration_ms": null
           },
@@ -1451,8 +1451,8 @@
       "chapter": "technique",
       "title": "A step budget and an error cap turn runaway loops into handoffs",
       "body": [
-        "Some tasks never converge. The agent re-reads the same order, retries a tool with the same bad arguments, or second-guesses itself. In the previous step the slowest 5% of tasks needed 1 or more tool calls, and a recursion limit only ends that with an exception.",
-        "State now carries a turn counter and a consecutive-error counter. At 12 model turns or 3 tool errors in a row, a conditional edge sends the run to a `give_up` node, which transfers the case to a human queue with a summary. 0% of tasks end there, and success 0% versus 0%, inside the noise at n = 12."
+        "Some tasks never converge. The agent re-reads the same order, retries a tool with the same bad arguments, or second-guesses itself. In the previous step the slowest 5% of tasks needed 8 or more tool calls, and a recursion limit only ends that with an exception.",
+        "State now carries a turn counter and a consecutive-error counter. At 12 model turns or 3 tool errors in a row, a conditional edge sends the run to a `give_up` node, which transfers the case to a human queue with a summary. 8% of tasks end there, and success 83% versus 75%, inside the noise at n = 12."
       ],
       "callout": {
         "kind": "tip",
@@ -1481,14 +1481,14 @@
         "I keep budgets in graph state, where they are visible in traces and adjustable per tool or per tenant, rather than relying on the framework's recursion limit. Every budget stop is logged with its trajectory, and those trajectories become the next eval cases."
       ],
       "metrics": {
-        "success_rate": 0.0,
+        "success_rate": 0.75,
         "wrong_write_rate": 0.0,
-        "interventions_per_task": 0.0,
-        "tool_calls_per_task": 0.666667,
-        "tokens_per_request": 7310.166667,
-        "latency_p50_ms": 938.45,
-        "cost_per_1k_usd": 1.104325,
-        "limit_stop_rate": 0.0
+        "interventions_per_task": 0.333333,
+        "tool_calls_per_task": 4.916667,
+        "tokens_per_request": 27968.666667,
+        "latency_p50_ms": 3407.95,
+        "cost_per_1k_usd": 4.241087,
+        "limit_stop_rate": 0.083333
       },
       "measurement": {
         "variant": "hitl_budget",
@@ -1606,7 +1606,7 @@
             "status": "idle",
             "badges": [
               {
-                "text": "0% handed off",
+                "text": "8% handed off",
                 "tone": "neutral"
               }
             ]
@@ -1703,7 +1703,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -1787,7 +1787,7 @@
             ],
             "kind": "event",
             "label": "handoff + summary",
-            "payload": "user=unknown; orders=none; pending=none",
+            "payload": "user=yusuf_rossi_9620; orders=#W6247578,#W9711842,#W4776164,#W6679257,#W2378156; pending=none",
             "order": 5,
             "duration_ms": null
           }
@@ -1812,8 +1812,8 @@
       "chapter": "tradeoff",
       "title": "Halve the budget: cheaper, and more tasks handed to people",
       "body": [
-        "The budget is a dial, not a constant. At 6 turns, cost drops to **$1.12** per 1,000 tasks (from $1.10), and 0% of tasks go to the human queue.",
-        "Success 0% versus 0%, inside the noise at n = 12. Many τ-bench tasks need six or more tool calls just to authenticate the customer, read the order and look up two products. Set the budget from the step counts of tasks that succeed, not from a cost target."
+        "The budget is a dial, not a constant. At 6 turns, cost drops to **$2.95** per 1,000 tasks (from $4.24), and 50% of tasks go to the human queue.",
+        "Success 75% versus 42%, inside the noise at n = 12. Many τ-bench tasks need six or more tool calls just to authenticate the customer, read the order and look up two products. Set the budget from the step counts of tasks that succeed, not from a cost target."
       ],
       "callout": {
         "kind": "insight",
@@ -1828,14 +1828,14 @@
       "code": null,
       "in_production": [],
       "metrics": {
-        "success_rate": 0.0,
+        "success_rate": 0.416667,
         "wrong_write_rate": 0.0,
-        "interventions_per_task": 0.0,
-        "tool_calls_per_task": 0.666667,
-        "tokens_per_request": 7390.416667,
-        "latency_p50_ms": 1036.75,
-        "cost_per_1k_usd": 1.116363,
-        "limit_stop_rate": 0.0
+        "interventions_per_task": 0.083333,
+        "tool_calls_per_task": 3.833333,
+        "tokens_per_request": 19457.75,
+        "latency_p50_ms": 2680.85,
+        "cost_per_1k_usd": 2.953275,
+        "limit_stop_rate": 0.5
       },
       "measurement": {
         "variant": "hitl_budget_tight",
@@ -1953,7 +1953,7 @@
             "status": "active",
             "badges": [
               {
-                "text": "0% handed off",
+                "text": "50% handed off",
                 "tone": "warning"
               }
             ]
@@ -2050,7 +2050,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -2160,21 +2160,21 @@
       "title": "The agent you can leave running",
       "body": [
         "An explicit graph with typed state. Postgres checkpoints after every step, so a crash resumes the thread instead of redoing the task. Idempotency keys on writes, so the resume is safe. An approval interrupt before every write. A step budget and an error cap that end in a handoff.",
-        "On 12 τ-bench retail tasks, single-shot: wrong writes went from 0% to 0%, and cost is $1.10 per 1,000 tasks. Twelve tasks is a small sample. Rate differences under ±12 pp are noise. Trust the structure and the token counts, not the decimals."
+        "On 12 τ-bench retail tasks, single-shot: wrong writes went from 8% to 0%, and cost is $4.24 per 1,000 tasks. Twelve tasks is a small sample. Rate differences under ±22 pp are noise. Trust the structure and the token counts, not the decimals."
       ],
       "callout": null,
       "changes": [],
       "code": null,
       "in_production": [],
       "metrics": {
-        "success_rate": 0.0,
+        "success_rate": 0.75,
         "wrong_write_rate": 0.0,
-        "interventions_per_task": 0.0,
-        "tool_calls_per_task": 0.666667,
-        "tokens_per_request": 7310.166667,
-        "latency_p50_ms": 938.45,
-        "cost_per_1k_usd": 1.104325,
-        "limit_stop_rate": 0.0
+        "interventions_per_task": 0.333333,
+        "tool_calls_per_task": 4.916667,
+        "tokens_per_request": 27968.666667,
+        "latency_p50_ms": 3407.95,
+        "cost_per_1k_usd": 4.241087,
+        "limit_stop_rate": 0.083333
       },
       "measurement": {
         "variant": "hitl_budget",
@@ -2380,7 +2380,7 @@
             ],
             "kind": "request",
             "label": "brief",
-            "payload": "Done. Your request has been processed.",
+            "payload": "exchange the mechanical keyboard for one with clicky switches",
             "order": 0,
             "duration_ms": null
           },
@@ -2511,7 +2511,7 @@
   "provenance": {
     "placeholder": true,
     "run_date": "2026-11-30",
-    "lab_commit": "8d9c3cbcaad35322723e59f855baebfea36a45e4",
+    "lab_commit": "9fd6bacd2147947be20b2a10b24fe9b765f1ec6c",
     "models": [
       {
         "role": "generator",

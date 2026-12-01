@@ -57,9 +57,7 @@ def _bound_model(ctx: RunContext) -> Any:
 
 
 def _thread_id(ctx: RunContext, task: RetailTask, attempt: int) -> str:
-    # config_hash is on the run context when available; fall back to sample id.
-    prefix = getattr(ctx, "config_hash", None) or "hitl"
-    return f"{prefix}:{task.id}:{attempt}"
+    return f"{ctx.config_hash}:{task.id}:{attempt}"
 
 
 def _config(

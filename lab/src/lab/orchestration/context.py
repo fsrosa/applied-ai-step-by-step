@@ -624,6 +624,11 @@ class RunContext:
         self._config_hash = config_hash
         self.prompts = prompts
 
+    @property
+    def config_hash(self) -> str:
+        """The variant run's config hash: unique per (lesson, variant, config)."""
+        return self._config_hash
+
     @asynccontextmanager
     async def stage(
         self, name: str, metadata: Mapping[str, JSON] | None = None

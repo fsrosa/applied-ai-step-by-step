@@ -240,6 +240,7 @@ class TauRetailSource:
     info: DatasetInfo = INFO
 
     async def load(self, fetcher: DatasetFetcher) -> Sequence[RetailTask]:
+        from lab.lessons.langgraph_agent_hitl import fake
         from lab.lessons.langgraph_agent_hitl.scoring import expected_store_hash
         from lab.lessons.langgraph_agent_hitl.store import StoreSnapshot
 
@@ -254,6 +255,7 @@ class TauRetailSource:
                 continue
             digest = expected_store_hash(task.actions, snapshot)
             out.append(to_sample(task, digest))
+        fake.remember((t.instruction, t.actions, t.outputs) for t in out)
         return out
 
 
